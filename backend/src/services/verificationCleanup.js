@@ -9,12 +9,27 @@ const cleanupExpiredVerifications = async () => {
   cleanupInProgress = true;
 
   try {
-    await prisma.user.deleteMany({
-      where: {
-        emailVerified: false,
-        verificationExpiresAt: { lte: new Date() },
-      },
-    });
+    const now = new Date();
+    await Promise.all([
+      prisma.user.deleteMany({
+        where: {
+          emailVerified: false,
+          verificationExpiresAt: { lte: now },
+        },
+      }),
+      prisma.pendingRegistration.deleteMany({
+        where: {
+          verifiedAt: null,
+          verificationExpiresAt: { lte: now },
+        },
+      }),
+      prisma.pendingRegistration.deleteMany({
+        where: {
+          verifiedAt: { not: null },
+          registrationTokenExpiresAt: { lte: now },
+        },
+      }),
+    ]);
   } finally {
     cleanupInProgress = false;
   }

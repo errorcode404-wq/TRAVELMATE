@@ -3,6 +3,10 @@ const { z } = require('zod');
 const registerSchema = z.object({
   name: z.string().min(2, 'Name must be at least 2 characters').max(60),
   email: z.string().email('Please enter a valid email address'),
+});
+
+const completeRegistrationSchema = z.object({
+  registrationToken: z.string().min(1, 'Registration token is required'),
   password: z
     .string()
     .min(8, 'Password must be at least 8 characters')
@@ -72,6 +76,7 @@ const validate = (schema) => (req, res, next) => {
 
 module.exports = {
   registerSchema,
+  completeRegistrationSchema,
   loginSchema,
   googleLoginSchema,
   forgotPasswordSchema,

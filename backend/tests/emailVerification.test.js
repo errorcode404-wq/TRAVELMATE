@@ -3,6 +3,8 @@ const {
   generateVerificationCode,
   hashVerificationCode,
   verifyCodeHash,
+  generateRegistrationToken,
+  hashRegistrationToken,
 } = require('../src/utils/emailVerification');
 
 describe('email verification code helpers', () => {
@@ -26,5 +28,15 @@ describe('email verification code helpers', () => {
     expect(verifyCodeHash(firstUserHash, hashVerificationCode('user-1', '123456'))).toBe(true);
     expect(verifyCodeHash(firstUserHash, hashVerificationCode('user-1', '654321'))).toBe(false);
     expect(verifyCodeHash(null, hashVerificationCode('user-1', '123456'))).toBe(false);
+  });
+
+  test('generates an opaque registration token and stores only its HMAC', () => {
+    const token = generateRegistrationToken();
+    const tokenHash = hashRegistrationToken(token);
+
+    expect(token).toMatch(/^[a-f0-9]{64}$/);
+    expect(tokenHash).not.toBe(token);
+    expect(hashRegistrationToken(token)).toBe(tokenHash);
+    expect(hashRegistrationToken(`${token}x`)).not.toBe(tokenHash);
   });
 });

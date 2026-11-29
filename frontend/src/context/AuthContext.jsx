@@ -64,10 +64,10 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  const register = async (name, email, password) => {
+  const register = async (name, email) => {
     try {
       setError(null);
-      const { data } = await api.post('/auth/register', { name, email, password });
+      const { data } = await api.post('/auth/register', { name, email });
       return { success: true, verification: data.data };
     } catch (err) {
       const message = extractError(err);
@@ -80,6 +80,21 @@ export const AuthProvider = ({ children }) => {
     try {
       setError(null);
       const { data } = await api.post('/auth/verify-email', { email, code });
+      return { success: true, registration: data.data };
+    } catch (err) {
+      const message = extractError(err);
+      setError(message);
+      return { success: false, error: message };
+    }
+  };
+
+  const completeRegistration = async (registrationToken, password) => {
+    try {
+      setError(null);
+      const { data } = await api.post('/auth/complete-registration', {
+        registrationToken,
+        password,
+      });
       const { user: userData, token } = data.data;
       localStorage.setItem('token', token);
       localStorage.setItem('user', JSON.stringify(userData));
@@ -135,6 +150,7 @@ export const AuthProvider = ({ children }) => {
         googleLogin,
         register,
         verifyEmail,
+        completeRegistration,
         resendVerificationCode,
         logout,
         updateUser,

@@ -16,11 +16,14 @@ const {
   generateVerificationCode,
   hashVerificationCode,
   verifyCodeHash,
+  generateRegistrationToken,
+  hashRegistrationToken,
 } = require('../utils/emailVerification');
 const config = require('../config');
 
 const VERIFICATION_EXPIRY_MS = 5 * 60 * 1000;
 const VERIFICATION_RESEND_COOLDOWN_MS = 60 * 1000;
+const REGISTRATION_TOKEN_EXPIRY_MS = 10 * 60 * 1000;
 const MAX_VERIFICATION_ATTEMPTS = 5;
 const invalidVerificationMessage = 'Verification code is invalid or has expired';
 const registrationConflictMessage =
@@ -41,7 +44,7 @@ const cookieOptions = {
 
 const register = async (req, res, next) => {
   try {
-    const { name, email, password } = req.body;
+    const { name, email } = req.body;
     const normalizedEmail = email.toLowerCase();
     const now = new Date();
 
@@ -52,66 +55,132 @@ const register = async (req, res, next) => {
         verificationExpiresAt: { lte: now },
       },
     });
+    await prisma.pendingRegistration.deleteMany({
+      where: {
+        email: normalizedEmail,
+        verifiedAt: null,
+        verificationExpiresAt: { lte: now },
+      },
+    });
+    await prisma.pendingRegistration.deleteMany({
+      where: {
+        email: normalizedEmail,
+        verifiedAt: { not: null },
+        registrationTokenExpiresAt: { lte: now },
+      },
+    });
+
     const existing = await prisma.user.findUnique({ where: { email: normalizedEmail } });
     if (existing) {
       return errorResponse(res, registrationConflictMessage, 409);
     }
 
-    const passwordHash = await bcrypt.hash(password, 12);
-    const id = crypto.randomUUID();
+    let pending = await prisma.pendingRegistration.findUnique({
+      where: { email: normalizedEmail },
+    });
+    if (pending?.verifiedAt) {
+      return errorResponse(res, registrationConflictMessage, 409);
+    }
+
+    if (
+      pending?.verificationExpiresAt
+      && pending.verificationLastSentAt
+      && now.getTime() < pending.verificationLastSentAt.getTime() + VERIFICATION_RESEND_COOLDOWN_MS
+    ) {
+      return successResponse(
+        res,
+        verificationResponseData(
+          pending.verificationExpiresAt,
+          now,
+          new Date(pending.verificationLastSentAt.getTime() + VERIFICATION_RESEND_COOLDOWN_MS)
+        ),
+        'Verification code sent. Verify your email to finish creating your account.'
+      );
+    }
+
+    const isResend = Boolean(pending);
+    const id = pending?.id || crypto.randomUUID();
     const code = generateVerificationCode();
     const expiresAt = new Date(now.getTime() + VERIFICATION_EXPIRY_MS);
-    const userData = {
-      id,
-      name,
-      email: normalizedEmail,
-      passwordHash,
-      emailVerified: false,
-      verificationCodeHash: hashVerificationCode(id, code),
-      verificationExpiresAt: expiresAt,
-      verificationAttempts: 0,
-      verificationLastSentAt: now,
+    const newCodeHash = hashVerificationCode(id, code);
+    const resendAvailableAt = new Date(now.getTime() + VERIFICATION_RESEND_COOLDOWN_MS);
+    const previousState = pending && {
+      verificationCodeHash: pending.verificationCodeHash,
+      verificationExpiresAt: pending.verificationExpiresAt,
+      verificationAttempts: pending.verificationAttempts,
+      verificationLastSentAt: pending.verificationLastSentAt,
+      name: pending.name,
     };
 
-    let user;
-    try {
-      user = await prisma.user.create({
-        data: userData,
-        select: {
-          id: true,
-          name: true,
-          email: true,
-          emailVerified: true,
-          createdAt: true,
+    if (pending) {
+      const claimed = await prisma.pendingRegistration.updateMany({
+        where: {
+          id,
+          verifiedAt: null,
+          verificationCodeHash: pending.verificationCodeHash,
+          verificationExpiresAt: pending.verificationExpiresAt,
+          verificationLastSentAt: pending.verificationLastSentAt,
+        },
+        data: {
+          name,
+          verificationCodeHash: newCodeHash,
+          verificationExpiresAt: expiresAt,
+          verificationAttempts: 0,
+          verificationLastSentAt: now,
         },
       });
-    } catch (err) {
-      if (err.code === 'P2002') {
+      if (claimed.count !== 1) {
         return errorResponse(res, registrationConflictMessage, 409);
       }
-      throw err;
+    } else {
+      try {
+        pending = await prisma.pendingRegistration.create({
+          data: {
+            id,
+            name,
+            email: normalizedEmail,
+            verificationCodeHash: newCodeHash,
+            verificationExpiresAt: expiresAt,
+            verificationAttempts: 0,
+            verificationLastSentAt: now,
+          },
+        });
+      } catch (err) {
+        if (err.code === 'P2002') {
+          return errorResponse(res, registrationConflictMessage, 409);
+        }
+        throw err;
+      }
     }
 
     try {
-      await sendEmailVerificationCode(user.email, user.name, code);
+      await sendEmailVerificationCode(normalizedEmail, name, code);
     } catch {
+      if (isResend) {
+        await prisma.pendingRegistration.updateMany({
+          where: {
+            id,
+            verifiedAt: null,
+            verificationCodeHash: newCodeHash,
+          },
+          data: previousState,
+        });
+      } else {
+        await prisma.pendingRegistration.deleteMany({
+          where: { id, verifiedAt: null },
+        });
+      }
       console.error('[Email Verification] Signup email delivery failed');
-      await prisma.user.deleteMany({
-        where: { id: user.id, emailVerified: false },
-      });
       return errorResponse(res, 'We could not send a verification email. Please try again later.', 503);
     }
 
     return successResponse(
       res,
-      {
-        user,
-        expiresAt: expiresAt.toISOString(),
-        resendAvailableAt: new Date(now.getTime() + VERIFICATION_RESEND_COOLDOWN_MS).toISOString(),
-        serverNow: now.toISOString(),
-      },
-      'Verification code sent. Verify your email to finish creating your account.',
-      201
+      verificationResponseData(expiresAt, now, resendAvailableAt),
+      isResend
+        ? 'If this account is eligible, a new verification code will be sent.'
+        : 'Verification code sent. Verify your email to finish creating your account.',
+      isResend ? 200 : 201
     );
   } catch (err) {
     next(err);
@@ -299,24 +368,19 @@ const resendVerificationCode = async (req, res, next) => {
   try {
     const email = req.body.email.toLowerCase();
     const now = new Date();
-    const user = await prisma.user.findUnique({
+    const pending = await prisma.pendingRegistration.findUnique({
       where: { email },
-      select: {
-        id: true,
-        name: true,
-        email: true,
-        emailVerified: true,
-        isActive: true,
-        verificationCodeHash: true,
-        verificationExpiresAt: true,
-        verificationAttempts: true,
-        verificationLastSentAt: true,
-      },
     });
 
-    const genericExpiry = new Date(now.getTime() + VERIFICATION_EXPIRY_MS);
+    const genericExpiry = now;
     const genericResendAt = new Date(now.getTime() + VERIFICATION_RESEND_COOLDOWN_MS);
-    if (!user || !user.isActive || user.emailVerified || !user.verificationExpiresAt) {
+    if (
+      !pending
+      || pending.verifiedAt
+      || !pending.verificationCodeHash
+      || !pending.verificationExpiresAt
+      || now.getTime() >= pending.verificationExpiresAt.getTime()
+    ) {
       return successResponse(
         res,
         verificationResponseData(genericExpiry, now, genericResendAt),
@@ -324,14 +388,14 @@ const resendVerificationCode = async (req, res, next) => {
       );
     }
 
-    const cooldownExpiresAt = user.verificationLastSentAt
-      ? new Date(user.verificationLastSentAt.getTime() + VERIFICATION_RESEND_COOLDOWN_MS)
+    const cooldownExpiresAt = pending.verificationLastSentAt
+      ? new Date(pending.verificationLastSentAt.getTime() + VERIFICATION_RESEND_COOLDOWN_MS)
       : now;
     if (now < cooldownExpiresAt) {
       return successResponse(
         res,
         verificationResponseData(
-          user.verificationExpiresAt,
+          pending.verificationExpiresAt,
           now,
           cooldownExpiresAt
         ),
@@ -341,15 +405,14 @@ const resendVerificationCode = async (req, res, next) => {
 
     const code = generateVerificationCode();
     const expiresAt = new Date(now.getTime() + VERIFICATION_EXPIRY_MS);
-    const newCodeHash = hashVerificationCode(user.id, code);
-    const claimed = await prisma.user.updateMany({
+    const newCodeHash = hashVerificationCode(pending.id, code);
+    const claimed = await prisma.pendingRegistration.updateMany({
       where: {
-        id: user.id,
-        isActive: true,
-        emailVerified: false,
-        verificationCodeHash: user.verificationCodeHash,
-        verificationExpiresAt: user.verificationExpiresAt,
-        verificationLastSentAt: user.verificationLastSentAt,
+        id: pending.id,
+        verifiedAt: null,
+        verificationCodeHash: pending.verificationCodeHash,
+        verificationExpiresAt: pending.verificationExpiresAt,
+        verificationLastSentAt: pending.verificationLastSentAt,
       },
       data: {
         verificationCodeHash: newCodeHash,
@@ -368,20 +431,19 @@ const resendVerificationCode = async (req, res, next) => {
     }
 
     try {
-      await sendEmailVerificationCode(user.email, user.name, code);
+      await sendEmailVerificationCode(email, pending.name, code);
     } catch {
-      await prisma.user.updateMany({
+      await prisma.pendingRegistration.updateMany({
         where: {
-          id: user.id,
-          isActive: true,
-          emailVerified: false,
+          id: pending.id,
+          verifiedAt: null,
           verificationCodeHash: newCodeHash,
         },
         data: {
-          verificationCodeHash: user.verificationCodeHash,
-          verificationExpiresAt: user.verificationExpiresAt,
-          verificationAttempts: user.verificationAttempts,
-          verificationLastSentAt: user.verificationLastSentAt,
+          verificationCodeHash: pending.verificationCodeHash,
+          verificationExpiresAt: pending.verificationExpiresAt,
+          verificationAttempts: pending.verificationAttempts,
+          verificationLastSentAt: pending.verificationLastSentAt,
         },
       });
       console.error('[Email Verification] Resend email delivery failed');
@@ -405,42 +467,35 @@ const resendVerificationCode = async (req, res, next) => {
 const verifyEmail = async (req, res, next) => {
   try {
     const email = req.body.email.toLowerCase();
-    const user = await prisma.user.findUnique({
+    const pending = await prisma.pendingRegistration.findUnique({
       where: { email },
-      select: {
-        id: true,
-        email: true,
-        name: true,
-        emailVerified: true,
-        isActive: true,
-        verificationCodeHash: true,
-        verificationExpiresAt: true,
-        verificationAttempts: true,
-      },
     });
     const now = new Date();
 
     if (
-      !user
-      || !user.isActive
-      || user.emailVerified
-      || !user.verificationCodeHash
-      || !user.verificationExpiresAt
-      || now.getTime() >= user.verificationExpiresAt.getTime()
-      || user.verificationAttempts >= MAX_VERIFICATION_ATTEMPTS
+      !pending
+      || pending.verifiedAt
+      || !pending.verificationCodeHash
+      || !pending.verificationExpiresAt
+      || now.getTime() >= pending.verificationExpiresAt.getTime()
+      || pending.verificationAttempts >= MAX_VERIFICATION_ATTEMPTS
     ) {
       return errorResponse(res, invalidVerificationMessage, 400);
     }
 
-    const candidateHash = hashVerificationCode(user.id, req.body.code);
-    if (!verifyCodeHash(user.verificationCodeHash, candidateHash)) {
-      const failedAttempt = await prisma.user.updateMany({
+    const candidateHash = hashVerificationCode(pending.id, req.body.code);
+    if (!verifyCodeHash(pending.verificationCodeHash, candidateHash)) {
+      const attemptAt = new Date();
+      if (attemptAt.getTime() >= pending.verificationExpiresAt.getTime()) {
+        return errorResponse(res, invalidVerificationMessage, 400);
+      }
+
+      const failedAttempt = await prisma.pendingRegistration.updateMany({
         where: {
-          id: user.id,
-          isActive: true,
-          emailVerified: false,
-          verificationCodeHash: user.verificationCodeHash,
-          verificationExpiresAt: { gt: now },
+          id: pending.id,
+          verifiedAt: null,
+          verificationCodeHash: pending.verificationCodeHash,
+          verificationExpiresAt: { gt: attemptAt },
           verificationAttempts: { lt: MAX_VERIFICATION_ATTEMPTS },
         },
         data: {
@@ -448,12 +503,11 @@ const verifyEmail = async (req, res, next) => {
         },
       });
       if (failedAttempt.count === 1) {
-        await prisma.user.updateMany({
+        await prisma.pendingRegistration.updateMany({
           where: {
-            id: user.id,
-            isActive: true,
-            emailVerified: false,
-            verificationCodeHash: user.verificationCodeHash,
+            id: pending.id,
+            verifiedAt: null,
+            verificationCodeHash: pending.verificationCodeHash,
             verificationAttempts: { gte: MAX_VERIFICATION_ATTEMPTS },
           },
           data: { verificationCodeHash: null },
@@ -462,21 +516,29 @@ const verifyEmail = async (req, res, next) => {
       return errorResponse(res, invalidVerificationMessage, 400);
     }
 
-    const verified = await prisma.user.updateMany({
+    const registrationToken = generateRegistrationToken();
+    const registrationTokenHash = hashRegistrationToken(registrationToken);
+    const verifiedAt = new Date();
+    if (verifiedAt.getTime() >= pending.verificationExpiresAt.getTime()) {
+      return errorResponse(res, invalidVerificationMessage, 400);
+    }
+    const registrationTokenExpiresAt = new Date(verifiedAt.getTime() + REGISTRATION_TOKEN_EXPIRY_MS);
+    const verified = await prisma.pendingRegistration.updateMany({
       where: {
-        id: user.id,
-        isActive: true,
-        emailVerified: false,
-        verificationCodeHash: user.verificationCodeHash,
-        verificationExpiresAt: { gt: now },
+        id: pending.id,
+        verifiedAt: null,
+        verificationCodeHash: pending.verificationCodeHash,
+        verificationExpiresAt: { gt: verifiedAt },
         verificationAttempts: { lt: MAX_VERIFICATION_ATTEMPTS },
       },
       data: {
-        emailVerified: true,
         verificationCodeHash: null,
         verificationExpiresAt: null,
         verificationAttempts: 0,
         verificationLastSentAt: null,
+        verifiedAt,
+        registrationTokenHash,
+        registrationTokenExpiresAt,
       },
     });
 
@@ -484,27 +546,87 @@ const verifyEmail = async (req, res, next) => {
       return errorResponse(res, invalidVerificationMessage, 400);
     }
 
-    const verifiedUser = await prisma.user.findUnique({
-      where: { id: user.id },
-      select: {
-        id: true,
-        name: true,
-        email: true,
-        preferredCurrency: true,
-        travelPreferences: true,
-        notificationPrefs: true,
-        avatarUrl: true,
-        createdAt: true,
-      },
-    });
-    const token = generateAccessToken({ userId: verifiedUser.id });
-    res.cookie('token', token, cookieOptions);
     return successResponse(
       res,
-      { user: verifiedUser, token },
-      'Email verified successfully'
+      {
+        registrationToken,
+        registrationTokenExpiresAt: registrationTokenExpiresAt.toISOString(),
+        serverNow: verifiedAt.toISOString(),
+      },
+      'Email verified. Set a password to finish creating your account.'
     );
   } catch (err) {
+    next(err);
+  }
+};
+
+const completeRegistration = async (req, res, next) => {
+  try {
+    const { registrationToken, password } = req.body;
+    const tokenHash = hashRegistrationToken(registrationToken);
+    const pending = await prisma.pendingRegistration.findUnique({
+      where: { registrationTokenHash: tokenHash },
+    });
+    const now = new Date();
+
+    if (
+      !pending
+      || !pending.verifiedAt
+      || !pending.registrationTokenExpiresAt
+      || now.getTime() >= pending.registrationTokenExpiresAt.getTime()
+    ) {
+      return errorResponse(res, 'Email verification has expired. Please start signup again.', 400);
+    }
+
+    const passwordHash = await bcrypt.hash(password, 12);
+    const user = await prisma.$transaction(async (transaction) => {
+      const claimed = await transaction.pendingRegistration.updateMany({
+        where: {
+          id: pending.id,
+          verifiedAt: { not: null },
+          registrationTokenHash: tokenHash,
+          registrationTokenExpiresAt: { gt: new Date() },
+        },
+        data: {
+          registrationTokenHash: null,
+          registrationTokenExpiresAt: null,
+        },
+      });
+      if (claimed.count !== 1) return null;
+
+      const createdUser = await transaction.user.create({
+        data: {
+          name: pending.name,
+          email: pending.email,
+          passwordHash,
+          emailVerified: true,
+        },
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          preferredCurrency: true,
+          travelPreferences: true,
+          notificationPrefs: true,
+          avatarUrl: true,
+          createdAt: true,
+        },
+      });
+      await transaction.pendingRegistration.delete({ where: { id: pending.id } });
+      return createdUser;
+    });
+
+    if (!user) {
+      return errorResponse(res, 'Email verification has expired. Please start signup again.', 400);
+    }
+
+    const token = generateAccessToken({ userId: user.id });
+    res.cookie('token', token, cookieOptions);
+    return successResponse(res, { user, token }, 'Account created successfully', 201);
+  } catch (err) {
+    if (err.code === 'P2002') {
+      return errorResponse(res, registrationConflictMessage, 409);
+    }
     next(err);
   }
 };
@@ -651,6 +773,7 @@ module.exports = {
   getMe,
   verifyEmail,
   resendVerificationCode,
+  completeRegistration,
   forgotPassword,
   resetPassword,
   updateProfile,

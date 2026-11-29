@@ -8,6 +8,7 @@ const {
   getMe,
   verifyEmail,
   resendVerificationCode,
+  completeRegistration,
   forgotPassword,
   resetPassword,
   updateProfile,
@@ -17,6 +18,7 @@ const { authenticateToken } = require('../middleware/auth');
 const {
   validate,
   registerSchema,
+  completeRegistrationSchema,
   loginSchema,
   googleLoginSchema,
   emailVerificationSchema,
@@ -33,6 +35,12 @@ const {
 } = require('../middleware/rateLimiter');
 
 router.post('/register', authLimiter, signupLimiter, validate(registerSchema), register);
+router.post(
+  '/complete-registration',
+  authLimiter,
+  validate(completeRegistrationSchema),
+  completeRegistration
+);
 router.post('/login', authLimiter, validate(loginSchema), login);
 router.post('/google', authLimiter, validate(googleLoginSchema), googleLogin);
 router.post(

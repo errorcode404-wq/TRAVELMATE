@@ -3,6 +3,9 @@ jest.mock('../src/config/database', () => ({
     user: {
       deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
     },
+    pendingRegistration: {
+      deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+    },
   },
 }));
 
@@ -21,6 +24,18 @@ describe('verification cleanup', () => {
       where: {
         emailVerified: false,
         verificationExpiresAt: { lte: expect.any(Date) },
+      },
+    });
+    expect(prisma.pendingRegistration.deleteMany).toHaveBeenNthCalledWith(1, {
+      where: {
+        verifiedAt: null,
+        verificationExpiresAt: { lte: expect.any(Date) },
+      },
+    });
+    expect(prisma.pendingRegistration.deleteMany).toHaveBeenNthCalledWith(2, {
+      where: {
+        verifiedAt: { not: null },
+        registrationTokenExpiresAt: { lte: expect.any(Date) },
       },
     });
   });

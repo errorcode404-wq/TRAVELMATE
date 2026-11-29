@@ -34,6 +34,23 @@ model User {
   @@index([emailVerified, verificationExpiresAt])
 }
 
+model PendingRegistration {
+  id                         String    @id @default(uuid())
+  email                      String    @unique
+  name                       String
+  verificationCodeHash       String?
+  verificationExpiresAt      DateTime?
+  verificationAttempts       Int       @default(0)
+  verificationLastSentAt     DateTime?
+  verifiedAt                 DateTime?
+  registrationTokenHash      String?   @unique
+  registrationTokenExpiresAt DateTime?
+  createdAt                  DateTime  @default(now())
+
+  @@index([verifiedAt, verificationExpiresAt])
+  @@index([verifiedAt, registrationTokenExpiresAt])
+}
+
 model Trip {
   id             String         @id @default(uuid())
   userId         String

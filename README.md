@@ -157,8 +157,8 @@ npm run dev
 1. In Google Cloud Console, configure the OAuth consent screen and create an OAuth **Web application** client.
 2. Add each frontend origin under **Authorized JavaScript origins** (for example `http://localhost:5173` and your deployed frontend origin). This app uses Google's popup credential flow, so no redirect URI is required.
 3. Set the same web client ID as `GOOGLE_CLIENT_ID` in the backend environment and `VITE_GOOGLE_CLIENT_ID` in the frontend environment. The backend verifies each ID token's signature, audience, and verified email; never put a client secret in frontend variables.
-4. Configure SMTP credentials on the backend (`SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, and `EMAIL_FROM`). The legacy `SMTP_PASSWORD` and `SMTP_FROM` names remain supported. Production startup requires SMTP configuration; local development warns and email signup remains unavailable until it is set. Email/password signup sends a six-digit verification code that expires after five minutes; resend has a 60-second cooldown and expired unverified registrations are cleaned up. Reset messages contain a one-hour, single-use link.
-5. Set `EMAIL_VERIFICATION_SECRET` to a stable secret of at least 32 characters in production. If omitted, the backend uses `JWT_SECRET` to HMAC verification codes.
+4. Configure SMTP credentials on the backend (`SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, and `EMAIL_FROM`). The legacy `SMTP_PASSWORD` and `SMTP_FROM` names remain supported. Production startup requires SMTP configuration; local development warns and email signup remains unavailable until it is set. Signup first collects a name and email, then sends a six-digit verification code that expires after five minutes. Codes are hashed, resend has a 60-second cooldown, and expired pending registrations are cleaned up. After verification, the user sets a password to create the account and session. Reset messages contain a one-hour, single-use link.
+5. Set `EMAIL_VERIFICATION_SECRET` to a stable secret of at least 32 characters in production. It HMACs verification codes and short-lived registration tokens. If omitted, the backend uses `JWT_SECRET`.
 
 ---
 
@@ -174,11 +174,12 @@ Once the seed script executes, you can sign in directly:
 
 | Method | Endpoint | Description | Auth Required |
 |---|---|---|---|
-| `POST` | `/api/auth/register` | Register new user account | No |
+| `POST` | `/api/auth/register` | Start signup with name/email and send a verification code | No |
 | `POST` | `/api/auth/login` | Authenticate and obtain JWT token | No |
 | `POST` | `/api/auth/google` | Verify Google ID token, link or create user, and sign in | No |
-| `POST` | `/api/auth/verify-email` | Verify signup code and create a session | No |
+| `POST` | `/api/auth/verify-email` | Verify signup code and receive a short-lived registration token | No |
 | `POST` | `/api/auth/resend-verification` | Resend an email verification code | No |
+| `POST` | `/api/auth/complete-registration` | Set a password, create the verified user, and sign in | No |
 | `POST` | `/api/auth/forgot-password` | Request a password reset email | No |
 | `POST` | `/api/auth/reset-password` | Set a password with a single-use reset token | No |
 | `POST` | `/api/auth/logout` | Invalidate cookie session | Yes |
