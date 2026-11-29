@@ -1,16 +1,6 @@
 require('dotenv').config();
 
 const nodeEnv = process.env.NODE_ENV || 'development';
-const smtpPortValue = process.env.SMTP_PORT;
-const smtpPort = smtpPortValue ? Number(smtpPortValue) : 587;
-const smtpSecureValue = process.env.SMTP_SECURE;
-
-if (smtpPortValue && (!Number.isInteger(smtpPort) || smtpPort < 1 || smtpPort > 65535)) {
-  throw new Error('SMTP_PORT must be an integer between 1 and 65535');
-}
-if (smtpSecureValue && !['true', 'false'].includes(smtpSecureValue.toLowerCase())) {
-  throw new Error('SMTP_SECURE must be either true or false');
-}
 
 const config = {
   port: parseInt(process.env.PORT) || 5000,
@@ -24,12 +14,8 @@ const config = {
   geminiApiKey: process.env.GEMINI_API_KEY,
   geminiModel: process.env.GEMINI_MODEL || 'gemini-3.5-flash',
   googleClientId: process.env.GOOGLE_CLIENT_ID,
-  smtpHost: process.env.SMTP_HOST,
-  smtpPort,
-  smtpSecure: smtpSecureValue?.toLowerCase() === 'true',
-  smtpUser: process.env.SMTP_USER,
-  smtpPassword: process.env.SMTP_PASS || process.env.SMTP_PASSWORD,
-  smtpFrom: process.env.EMAIL_FROM || process.env.SMTP_FROM,
+  resendApiKey: process.env.RESEND_API_KEY,
+  emailFrom: process.env.EMAIL_FROM,
   openweatherApiKey: process.env.OPENWEATHER_API_KEY,
   unsplashAccessKey: process.env.UNSPLASH_ACCESS_KEY,
   frontendUrl: process.env.FRONTEND_URL || 'http://localhost:5173',
@@ -52,19 +38,17 @@ if (config.isProduction && config.emailVerificationSecret.length < 32) {
 }
 
 if (config.nodeEnv !== 'test') {
-  const missingSmtpSettings = [
-    ['SMTP_HOST', config.smtpHost],
-    ['SMTP_USER', config.smtpUser],
-    ['SMTP_PASS (or SMTP_PASSWORD)', config.smtpPassword],
-    ['EMAIL_FROM (or SMTP_FROM)', config.smtpFrom],
+  const missingEmailSettings = [
+    ['RESEND_API_KEY', config.resendApiKey],
+    ['EMAIL_FROM', config.emailFrom],
   ].filter(([, value]) => !value).map(([name]) => name);
 
-  if (missingSmtpSettings.length > 0 && config.isProduction) {
-    throw new Error(`Missing required email configuration: ${missingSmtpSettings.join(', ')}`);
+  if (missingEmailSettings.length > 0 && config.isProduction) {
+    throw new Error(`Missing required email configuration: ${missingEmailSettings.join(', ')}`);
   }
-  if (missingSmtpSettings.length > 0 && config.nodeEnv !== 'test') {
+  if (missingEmailSettings.length > 0) {
     console.warn(
-      `[Email Verification] SMTP configuration is incomplete; email signup is unavailable until set: ${missingSmtpSettings.join(', ')}`
+      `[Email Delivery] Resend API configuration is incomplete; email sending is unavailable until set: ${missingEmailSettings.join(', ')}`
     );
   }
 }

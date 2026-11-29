@@ -31,6 +31,20 @@ const registrationConflictMessage =
 const resendVerificationMessage =
   'If this account is eligible, a verification code will be sent.';
 
+const safeErrorCode = (error) => {
+  const code = error?.code;
+  if (
+    code === 'EMAIL_PROVIDER_CONFIG_MISSING'
+    || code === 'RESEND_TIMEOUT'
+    || code === 'RESEND_CONNECTION_FAILED'
+    || code === 'RESEND_REQUEST_FAILED'
+    || /^RESEND_HTTP_\d{3}$/.test(code || '')
+  ) {
+    return code;
+  }
+  return 'UNCLASSIFIED_ERROR';
+};
+
 const googleClient = config.googleClientId ? new OAuth2Client(config.googleClientId) : null;
 const passwordResetMessage =
   'If an account exists with that email, a password reset link will be sent';
@@ -155,7 +169,7 @@ const register = async (req, res, next) => {
 
     try {
       await sendEmailVerificationCode(normalizedEmail, name, code);
-    } catch {
+    } catch (err) {
       if (isResend) {
         await prisma.pendingRegistration.updateMany({
           where: {
@@ -170,7 +184,7 @@ const register = async (req, res, next) => {
           where: { id, verifiedAt: null },
         });
       }
-      console.error('[Email Verification] Signup email delivery failed');
+      console.error(`[Email Verification] Signup email delivery failed (${safeErrorCode(err)})`);
       return errorResponse(res, 'We could not send a verification email. Please try again later.', 503);
     }
 
@@ -260,7 +274,7 @@ const googleLogin = async (req, res, next) => {
         idToken: req.body.credential,
         audience: config.googleClientId,
       });
-    } catch {
+    } catch (err) {
       return errorResponse(res, 'Invalid Google credential', 401);
     }
     const profile = ticket.getPayload();
@@ -432,7 +446,7 @@ const resendVerificationCode = async (req, res, next) => {
 
     try {
       await sendEmailVerificationCode(email, pending.name, code);
-    } catch {
+    } catch (err) {
       await prisma.pendingRegistration.updateMany({
         where: {
           id: pending.id,
@@ -446,7 +460,7 @@ const resendVerificationCode = async (req, res, next) => {
           verificationLastSentAt: pending.verificationLastSentAt,
         },
       });
-      console.error('[Email Verification] Resend email delivery failed');
+      console.error(`[Email Verification] Resend email delivery failed (${safeErrorCode(err)})`);
       return errorResponse(res, 'We could not send a verification email. Please try again later.', 503);
     }
 
@@ -654,8 +668,8 @@ const forgotPassword = async (req, res, next) => {
         const resetUrl = new URL('/reset-password', config.frontendUrl);
         resetUrl.searchParams.set('token', token);
         await sendPasswordResetEmail(user.email, resetUrl.toString());
-      } catch {
-        console.error('[Password Reset] Request processing failed');
+      } catch (err) {
+        console.error(`[Password Reset] Request processing failed (${safeErrorCode(err)})`);
         try {
           await prisma.passwordResetToken.updateMany({
             where: { token: tokenHash, isUsed: false },

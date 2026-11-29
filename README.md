@@ -107,11 +107,7 @@ COOKIE_SECRET=secure_cookie_secret_value
 GEMINI_API_KEY=your_gemini_api_key_here
 GOOGLE_CLIENT_ID=your_google_oauth_web_client_id
 FRONTEND_URL=http://localhost:5173
-SMTP_HOST=smtp.example.com
-SMTP_PORT=587
-SMTP_SECURE=false
-SMTP_USER=your_smtp_username
-SMTP_PASS=your_smtp_password
+RESEND_API_KEY=re_your_resend_api_key
 EMAIL_FROM=TravelMate <no-reply@example.com>
 EMAIL_VERIFICATION_SECRET=your_email_verification_secret_minimum_32_characters
 ```
@@ -157,7 +153,7 @@ npm run dev
 1. In Google Cloud Console, configure the OAuth consent screen and create an OAuth **Web application** client.
 2. Add each frontend origin under **Authorized JavaScript origins** (for example `http://localhost:5173` and your deployed frontend origin). This app uses Google's popup credential flow, so no redirect URI is required.
 3. Set the same web client ID as `GOOGLE_CLIENT_ID` in the backend environment and `VITE_GOOGLE_CLIENT_ID` in the frontend environment. The backend verifies each ID token's signature, audience, and verified email; never put a client secret in frontend variables.
-4. Configure SMTP credentials on the backend (`SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, and `EMAIL_FROM`). The legacy `SMTP_PASSWORD` and `SMTP_FROM` names remain supported. Production startup requires SMTP configuration; local development warns and email signup remains unavailable until it is set. Signup first collects a name and email, then sends a six-digit verification code that expires after five minutes. Codes are hashed, resend has a 60-second cooldown, and expired pending registrations are cleaned up. After verification, the user sets a password to create the account and session. Reset messages contain a one-hour, single-use link.
+4. Create a Resend API key and configure `RESEND_API_KEY` and `EMAIL_FROM` in the backend environment. Verify the sender domain/address with Resend before sending from it. Email delivery uses Resend's HTTPS API, so it works on Render Free without SMTP egress. Production startup requires both values; local development warns and email signup remains unavailable until configured. Signup first collects a name and email, then sends a six-digit verification code that expires after five minutes. Codes are hashed, resend has a 60-second cooldown, and expired pending registrations are cleaned up. After verification, the user sets a password to create the account and session. Reset messages contain a one-hour, single-use link.
 5. Set `EMAIL_VERIFICATION_SECRET` to a stable secret of at least 32 characters in production. It HMACs verification codes and short-lived registration tokens. If omitted, the backend uses `JWT_SECRET`.
 
 ---
@@ -245,7 +241,8 @@ TravelMate is configured for deployment on Render.
    - `GEMINI_API_KEY`: *(Your Google AI Studio Gemini API key)*
    - `GOOGLE_CLIENT_ID`: *(Google OAuth Web client ID)*
    - `EMAIL_VERIFICATION_SECRET`: *(Generated secret used to hash signup verification codes)*
-   - `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`: *(SMTP sender configuration; legacy names are supported)*
+   - `RESEND_API_KEY`: *(Resend API key; keep private and set it only in the backend environment)*
+   - `EMAIL_FROM`: *(Sender address/domain verified with Resend, e.g. `TravelMate <no-reply@yourdomain.com>`)*
    - `FRONTEND_URL`: *(Your frontend URL on Render)*
 
 ### Existing database baseline (Prisma P3005)

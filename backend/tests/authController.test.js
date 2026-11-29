@@ -162,7 +162,7 @@ describe('authController', () => {
     prisma.pendingRegistration.findUnique.mockResolvedValue(null);
     prisma.pendingRegistration.create.mockImplementation(({ data }) => Promise.resolve(data));
     sendEmailVerificationCode.mockRejectedValue(new Error('SMTP credentials must not be returned'));
-    jest.spyOn(console, 'error').mockImplementation(() => {});
+    const errorLog = jest.spyOn(console, 'error').mockImplementation(() => {});
     const res = makeResponse();
 
     await register(
@@ -176,6 +176,10 @@ describe('authController', () => {
     });
     expect(res.status).toHaveBeenCalledWith(503);
     expect(JSON.stringify(res.json.mock.calls[0][0])).not.toContain('SMTP credentials');
+    expect(errorLog).toHaveBeenCalledWith(
+      '[Email Verification] Signup email delivery failed (UNCLASSIFIED_ERROR)'
+    );
+    expect(errorLog.mock.calls.flat().join(' ')).not.toContain('SMTP credentials');
     expect(res.cookie).not.toHaveBeenCalled();
   });
 

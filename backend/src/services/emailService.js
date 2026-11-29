@@ -1,22 +1,48 @@
-const nodemailer = require('nodemailer');
+const axios = require('axios');
 const config = require('../config');
 
-const createTransporter = () => {
-  if (!config.smtpHost || !config.smtpUser || !config.smtpPassword || !config.smtpFrom) {
-    throw new Error('SMTP email settings must be configured');
+const RESEND_EMAILS_URL = 'https://api.resend.com/emails';
+const EMAIL_REQUEST_TIMEOUT_MS = 10_000;
+
+const safeProviderError = (error) => {
+  if (error.response?.status) return `RESEND_HTTP_${error.response.status}`;
+  if (['ECONNABORTED', 'ETIMEDOUT'].includes(error.code)) return 'RESEND_TIMEOUT';
+  if (['ECONNREFUSED', 'ECONNRESET', 'EAI_AGAIN', 'ENOTFOUND'].includes(error.code)) {
+    return 'RESEND_CONNECTION_FAILED';
+  }
+  return 'RESEND_REQUEST_FAILED';
+};
+
+const sendEmail = async ({ to, subject, text, html }) => {
+  if (!config.resendApiKey || !config.emailFrom) {
+    const error = new Error('Email API configuration is missing');
+    error.code = 'EMAIL_PROVIDER_CONFIG_MISSING';
+    throw error;
   }
 
-  const secure = config.smtpSecure || config.smtpPort === 465;
-  return nodemailer.createTransport({
-    host: config.smtpHost,
-    port: config.smtpPort,
-    secure,
-    requireTLS: !secure,
-    auth: {
-      user: config.smtpUser,
-      pass: config.smtpPassword,
-    },
-  });
+  try {
+    await axios.post(
+      RESEND_EMAILS_URL,
+      {
+        from: config.emailFrom,
+        to: [to],
+        subject,
+        text,
+        html,
+      },
+      {
+        headers: {
+          Authorization: `Bearer ${config.resendApiKey}`,
+          'Content-Type': 'application/json',
+        },
+        timeout: EMAIL_REQUEST_TIMEOUT_MS,
+      }
+    );
+  } catch (error) {
+    const safeError = new Error('Email provider request failed');
+    safeError.code = safeProviderError(error);
+    throw safeError;
+  }
 };
 
 const escapeHtml = (value) => value.replace(/[&<>"']/g, (character) => ({
@@ -28,12 +54,10 @@ const escapeHtml = (value) => value.replace(/[&<>"']/g, (character) => ({
 }[character]));
 
 const sendEmailVerificationCode = async (email, name, code) => {
-  const transporter = createTransporter();
   const safeName = escapeHtml(name);
   const text = `Hello ${name},\n\nYour TravelMate verification code is ${code}. It expires in 5 minutes. If you did not create this account, you can ignore this email.`;
 
-  await transporter.sendMail({
-    from: config.smtpFrom,
+  await sendEmail({
     to: email,
     subject: 'Verify your TravelMate email',
     text,
@@ -42,10 +66,7 @@ const sendEmailVerificationCode = async (email, name, code) => {
 };
 
 const sendPasswordResetEmail = async (email, resetUrl) => {
-  const transporter = createTransporter();
-
-  await transporter.sendMail({
-    from: config.smtpFrom,
+  await sendEmail({
     to: email,
     subject: 'Reset your TravelMate password',
     text: `Use this link within one hour to reset your TravelMate password: ${resetUrl}\n\nIf you did not request this, you can ignore this email.`,
