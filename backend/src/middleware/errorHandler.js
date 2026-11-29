@@ -1,7 +1,7 @@
 const { errorResponse } = require('../utils/response');
 
 const errorHandler = (err, req, res, next) => {
-  console.error('[Error]', err);
+  console.error('[Error]', err.name || 'Error', err.code || 'UNKNOWN');
 
   // Prisma errors
   if (err.code === 'P2002') {
@@ -36,7 +36,7 @@ const errorHandler = (err, req, res, next) => {
 
   // Default error
   const statusCode = err.statusCode || err.status || 500;
-  const message = process.env.NODE_ENV === 'production' && statusCode === 500
+  const message = statusCode >= 500
     ? 'Internal server error'
     : err.message || 'Internal server error';
 

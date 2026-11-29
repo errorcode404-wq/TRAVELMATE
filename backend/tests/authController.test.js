@@ -12,6 +12,8 @@ jest.mock('../src/config/database', () => ({
       findUnique: jest.fn(),
       create: jest.fn(),
       update: jest.fn(),
+      updateMany: jest.fn(),
+      deleteMany: jest.fn(),
     },
     passwordResetToken: {
       findUnique: jest.fn(),
@@ -35,13 +37,30 @@ jest.mock('../src/utils/jwt', () => ({
 }));
 
 jest.mock('../src/services/emailService', () => ({
+  sendEmailVerificationCode: jest.fn(),
   sendPasswordResetEmail: jest.fn(),
+}));
+
+jest.mock('../src/utils/emailVerification', () => ({
+  generateVerificationCode: jest.fn(() => '123456'),
+  hashVerificationCode: jest.fn((userId, code) => `hashed:${userId}:${code}`),
+  verifyCodeHash: jest.fn((stored, candidate) => stored === candidate),
 }));
 
 const { OAuth2Client } = require('google-auth-library');
 const { prisma } = require('../src/config/database');
-const { sendPasswordResetEmail } = require('../src/services/emailService');
-const { googleLogin, forgotPassword, resetPassword } = require('../src/controllers/authController');
+const {
+  sendEmailVerificationCode,
+  sendPasswordResetEmail,
+} = require('../src/services/emailService');
+const {
+  googleLogin,
+  register,
+  verifyEmail,
+  resendVerificationCode,
+  forgotPassword,
+  resetPassword,
+} = require('../src/controllers/authController');
 
 const makeResponse = () => ({
   status: jest.fn().mockReturnThis(),
@@ -54,6 +73,296 @@ describe('authController', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  test('registers a pending account and sends its code without creating a session', async () => {
+    prisma.user.deleteMany.mockResolvedValue({ count: 0 });
+    prisma.user.findUnique.mockResolvedValue(null);
+    prisma.user.create.mockImplementation(({ data }) => Promise.resolve({
+      id: data.id,
+      name: data.name,
+      email: data.email,
+      emailVerified: false,
+      createdAt: new Date(),
+    }));
+    sendEmailVerificationCode.mockResolvedValue();
+    const res = makeResponse();
+
+    await register(
+      { body: { name: 'New Traveler', email: 'New@example.com', password: 'StrongPass123' } },
+      res,
+      jest.fn()
+    );
+
+    const savedUser = prisma.user.create.mock.calls[0][0].data;
+    expect(savedUser).toEqual(expect.objectContaining({
+      email: 'new@example.com',
+      emailVerified: false,
+      verificationCodeHash: `hashed:${savedUser.id}:123456`,
+      verificationAttempts: 0,
+    }));
+    expect(prisma.user.deleteMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        email: 'new@example.com',
+        emailVerified: false,
+        verificationExpiresAt: { lte: expect.any(Date) },
+      }),
+    }));
+    expect(sendEmailVerificationCode).toHaveBeenCalledWith(
+      'new@example.com',
+      'New Traveler',
+      '123456'
+    );
+    expect(res.cookie).not.toHaveBeenCalled();
+    const responseBody = res.json.mock.calls[0][0];
+    expect(responseBody.data.expiresAt).toBeTruthy();
+    expect(Date.parse(responseBody.data.expiresAt) - Date.parse(responseBody.data.serverNow))
+      .toBe(5 * 60 * 1000);
+    expect(JSON.stringify(responseBody)).not.toContain('123456');
+  });
+
+  test('does not disclose whether a duplicate signup email is verified', async () => {
+    prisma.user.deleteMany.mockResolvedValue({ count: 0 });
+    prisma.user.findUnique.mockResolvedValue({
+      id: 'existing-user',
+      email: 'existing@example.com',
+      emailVerified: true,
+    });
+    const res = makeResponse();
+
+    await register(
+      { body: { name: 'Existing User', email: 'existing@example.com', password: 'StrongPass123' } },
+      res,
+      jest.fn()
+    );
+
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+      message: 'Unable to register using those details. Please sign in if you already have an account.',
+    }));
+    expect(sendEmailVerificationCode).not.toHaveBeenCalled();
+  });
+
+  test('removes a pending registration when its verification email cannot be delivered', async () => {
+    prisma.user.deleteMany.mockResolvedValue({ count: 0 });
+    prisma.user.findUnique.mockResolvedValue(null);
+    prisma.user.create.mockImplementation(({ data }) => Promise.resolve({
+      id: data.id,
+      name: data.name,
+      email: data.email,
+      emailVerified: false,
+    }));
+    sendEmailVerificationCode.mockRejectedValue(new Error('SMTP credentials must not be returned'));
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    const res = makeResponse();
+
+    await register(
+      { body: { name: 'New Traveler', email: 'new@example.com', password: 'StrongPass123' } },
+      res,
+      jest.fn()
+    );
+
+    expect(prisma.user.deleteMany).toHaveBeenLastCalledWith({
+      where: { id: expect.any(String), emailVerified: false },
+    });
+    expect(res.status).toHaveBeenCalledWith(503);
+    expect(JSON.stringify(res.json.mock.calls[0][0])).not.toContain('SMTP credentials');
+    expect(res.cookie).not.toHaveBeenCalled();
+  });
+
+  test('atomically verifies a valid code and creates the signed-in session', async () => {
+    const expiresAt = new Date(Date.now() + 60_000);
+    prisma.user.findUnique
+      .mockResolvedValueOnce({
+        id: 'user-123',
+        email: 'user@example.com',
+        name: 'Traveler',
+        emailVerified: false,
+        isActive: true,
+        verificationCodeHash: 'hashed:user-123:123456',
+        verificationExpiresAt: expiresAt,
+        verificationAttempts: 0,
+      })
+      .mockResolvedValueOnce({
+        id: 'user-123',
+        email: 'user@example.com',
+        name: 'Traveler',
+        preferredCurrency: 'USD',
+        createdAt: new Date(),
+      });
+    prisma.user.updateMany.mockResolvedValue({ count: 1 });
+    const res = makeResponse();
+
+    await verifyEmail(
+      { body: { email: 'user@example.com', code: '123456' } },
+      res,
+      jest.fn()
+    );
+
+    expect(prisma.user.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        emailVerified: true,
+        verificationCodeHash: null,
+        verificationExpiresAt: null,
+      }),
+    }));
+    expect(res.cookie).toHaveBeenCalledWith('token', 'app-token', expect.any(Object));
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ success: true }));
+  });
+
+  test('rejects expired verification codes without consuming or changing the record', async () => {
+    prisma.user.findUnique.mockResolvedValue({
+      id: 'user-123',
+      email: 'user@example.com',
+      emailVerified: false,
+      isActive: true,
+      verificationCodeHash: 'hashed:user-123:123456',
+      verificationExpiresAt: new Date(Date.now() - 1),
+      verificationAttempts: 0,
+    });
+    const res = makeResponse();
+
+    await verifyEmail(
+      { body: { email: 'user@example.com', code: '123456' } },
+      res,
+      jest.fn()
+    );
+
+    expect(prisma.user.updateMany).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(400);
+  });
+
+  test('invalid codes increment attempts and invalidate the code at the attempt limit', async () => {
+    prisma.user.findUnique.mockResolvedValue({
+      id: 'user-123',
+      email: 'user@example.com',
+      emailVerified: false,
+      isActive: true,
+      verificationCodeHash: 'stored-hash',
+      verificationExpiresAt: new Date(Date.now() + 60_000),
+      verificationAttempts: 4,
+    });
+    prisma.user.updateMany
+      .mockResolvedValueOnce({ count: 1 })
+      .mockResolvedValueOnce({ count: 1 });
+    const res = makeResponse();
+
+    await verifyEmail(
+      { body: { email: 'user@example.com', code: '000000' } },
+      res,
+      jest.fn()
+    );
+
+    expect(prisma.user.updateMany).toHaveBeenNthCalledWith(1, expect.objectContaining({
+      where: expect.objectContaining({
+        verificationAttempts: { lt: 5 },
+      }),
+      data: { verificationAttempts: { increment: 1 } },
+    }));
+    expect(prisma.user.updateMany).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      where: expect.objectContaining({
+        verificationAttempts: { gte: 5 },
+        verificationCodeHash: 'stored-hash',
+      }),
+      data: { verificationCodeHash: null },
+    }));
+    expect(res.status).toHaveBeenCalledWith(400);
+  });
+
+  test('keeps resend cooldown enforced by the stored send timestamp', async () => {
+    const now = new Date();
+    const lastSentAt = new Date(now.getTime() - 10_000);
+    const expiresAt = new Date(now.getTime() + 290_000);
+    prisma.user.findUnique.mockResolvedValue({
+      id: 'user-123',
+      email: 'user@example.com',
+      name: 'Traveler',
+      emailVerified: false,
+      isActive: true,
+      verificationCodeHash: 'old-hash',
+      verificationExpiresAt: expiresAt,
+      verificationLastSentAt: lastSentAt,
+    });
+    const res = makeResponse();
+
+    await resendVerificationCode({ body: { email: 'user@example.com' } }, res, jest.fn());
+
+    expect(prisma.user.updateMany).not.toHaveBeenCalled();
+    expect(sendEmailVerificationCode).not.toHaveBeenCalled();
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+      success: true,
+      data: expect.objectContaining({ expiresAt: expiresAt.toISOString() }),
+    }));
+  });
+
+  test('resends an expired code with a new five-minute server expiry', async () => {
+    const lastSentAt = new Date(Date.now() - 70_000);
+    prisma.user.findUnique.mockResolvedValue({
+      id: 'user-123',
+      email: 'user@example.com',
+      name: 'Traveler',
+      emailVerified: false,
+      isActive: true,
+      verificationCodeHash: 'old-hash',
+      verificationExpiresAt: new Date(Date.now() - 1),
+      verificationLastSentAt: lastSentAt,
+    });
+    prisma.user.updateMany.mockResolvedValue({ count: 1 });
+    sendEmailVerificationCode.mockResolvedValue();
+    const res = makeResponse();
+
+    await resendVerificationCode({ body: { email: 'user@example.com' } }, res, jest.fn());
+
+    const responseBody = res.json.mock.calls[0][0];
+    expect(sendEmailVerificationCode).toHaveBeenCalledWith(
+      'user@example.com',
+      'Traveler',
+      '123456'
+    );
+    expect(Date.parse(responseBody.data.expiresAt) - Date.parse(responseBody.data.serverNow))
+      .toBe(5 * 60 * 1000);
+    expect(prisma.user.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ verificationAttempts: 0 }),
+    }));
+  });
+
+  test('restores the previous code state when a resend cannot be delivered', async () => {
+    const previousExpiry = new Date(Date.now() - 1);
+    const previousSentAt = new Date(Date.now() - 70_000);
+    prisma.user.findUnique.mockResolvedValue({
+      id: 'user-123',
+      email: 'user@example.com',
+      name: 'Traveler',
+      emailVerified: false,
+      isActive: true,
+      verificationCodeHash: 'old-hash',
+      verificationExpiresAt: previousExpiry,
+      verificationAttempts: 2,
+      verificationLastSentAt: previousSentAt,
+    });
+    prisma.user.updateMany.mockResolvedValue({ count: 1 });
+    sendEmailVerificationCode.mockRejectedValue(new Error('SMTP failure'));
+    jest.spyOn(console, 'error').mockImplementation(() => {});
+    const res = makeResponse();
+
+    await resendVerificationCode({ body: { email: 'user@example.com' } }, res, jest.fn());
+
+    expect(prisma.user.updateMany).toHaveBeenNthCalledWith(2, expect.objectContaining({
+      where: expect.objectContaining({
+        verificationCodeHash: 'hashed:user-123:123456',
+      }),
+      data: {
+        verificationCodeHash: 'old-hash',
+        verificationExpiresAt: previousExpiry,
+        verificationAttempts: 2,
+        verificationLastSentAt: previousSentAt,
+      },
+    }));
+    expect(res.status).toHaveBeenCalledWith(503);
   });
 
   test('creates a verified, passwordless account from a verified Google identity', async () => {

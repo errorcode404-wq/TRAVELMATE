@@ -111,8 +111,9 @@ SMTP_HOST=smtp.example.com
 SMTP_PORT=587
 SMTP_SECURE=false
 SMTP_USER=your_smtp_username
-SMTP_PASSWORD=your_smtp_password
-SMTP_FROM=TravelMate <no-reply@example.com>
+SMTP_PASS=your_smtp_password
+EMAIL_FROM=TravelMate <no-reply@example.com>
+EMAIL_VERIFICATION_SECRET=your_email_verification_secret_minimum_32_characters
 ```
 
 Install backend dependencies and generate Prisma client:
@@ -152,11 +153,12 @@ npm run dev
 # Frontend runs at http://localhost:5173
 ```
 
-### Google Sign-In and password reset setup
+### Email verification, Google Sign-In, and password reset setup
 1. In Google Cloud Console, configure the OAuth consent screen and create an OAuth **Web application** client.
 2. Add each frontend origin under **Authorized JavaScript origins** (for example `http://localhost:5173` and your deployed frontend origin). This app uses Google's popup credential flow, so no redirect URI is required.
 3. Set the same web client ID as `GOOGLE_CLIENT_ID` in the backend environment and `VITE_GOOGLE_CLIENT_ID` in the frontend environment. The backend verifies each ID token's signature, audience, and verified email; never put a client secret in frontend variables.
-4. Configure SMTP credentials on the backend (`SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD`, and `SMTP_FROM`). Reset messages contain a one-hour, single-use link. Make sure `FRONTEND_URL` is the public site origin so generated links open the reset form.
+4. Configure SMTP credentials on the backend (`SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, and `EMAIL_FROM`). The legacy `SMTP_PASSWORD` and `SMTP_FROM` names remain supported. Production startup requires SMTP configuration; local development warns and email signup remains unavailable until it is set. Email/password signup sends a six-digit verification code that expires after five minutes; resend has a 60-second cooldown and expired unverified registrations are cleaned up. Reset messages contain a one-hour, single-use link.
+5. Set `EMAIL_VERIFICATION_SECRET` to a stable secret of at least 32 characters in production. If omitted, the backend uses `JWT_SECRET` to HMAC verification codes.
 
 ---
 
@@ -175,6 +177,8 @@ Once the seed script executes, you can sign in directly:
 | `POST` | `/api/auth/register` | Register new user account | No |
 | `POST` | `/api/auth/login` | Authenticate and obtain JWT token | No |
 | `POST` | `/api/auth/google` | Verify Google ID token, link or create user, and sign in | No |
+| `POST` | `/api/auth/verify-email` | Verify signup code and create a session | No |
+| `POST` | `/api/auth/resend-verification` | Resend an email verification code | No |
 | `POST` | `/api/auth/forgot-password` | Request a password reset email | No |
 | `POST` | `/api/auth/reset-password` | Set a password with a single-use reset token | No |
 | `POST` | `/api/auth/logout` | Invalidate cookie session | Yes |
@@ -239,7 +243,8 @@ TravelMate is configured for deployment on Render.
    - `COOKIE_SECRET`: *(Secure secret)*
    - `GEMINI_API_KEY`: *(Your Google AI Studio Gemini API key)*
    - `GOOGLE_CLIENT_ID`: *(Google OAuth Web client ID)*
-   - `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`: *(SMTP sender configuration for password reset emails)*
+   - `EMAIL_VERIFICATION_SECRET`: *(Generated secret used to hash signup verification codes)*
+   - `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`: *(SMTP sender configuration; legacy names are supported)*
    - `FRONTEND_URL`: *(Your frontend URL on Render)*
 
 ### Existing database baseline (Prisma P3005)

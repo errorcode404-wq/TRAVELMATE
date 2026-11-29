@@ -25,6 +25,15 @@ const forgotPasswordSchema = z.object({
   email: z.string().email('Invalid email address format'),
 });
 
+const emailVerificationSchema = z.object({
+  email: z.string().email('Invalid email address format'),
+  code: z.string().regex(/^\d{6}$/, 'Verification code must be 6 digits'),
+});
+
+const resendVerificationSchema = z.object({
+  email: z.string().email('Invalid email address format'),
+});
+
 const resetPasswordSchema = z.object({
   token: z.string().min(1, 'Reset token is required'),
   password: z
@@ -66,6 +75,8 @@ module.exports = {
   loginSchema,
   googleLoginSchema,
   forgotPasswordSchema,
+  emailVerificationSchema,
+  resendVerificationSchema,
   resetPasswordSchema,
   updateProfileSchema,
   validate,

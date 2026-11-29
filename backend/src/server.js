@@ -1,7 +1,12 @@
 const app = require('./app');
 const config = require('./config');
+const {
+  startVerificationCleanup,
+  stopVerificationCleanup,
+} = require('./services/verificationCleanup');
 
 const server = app.listen(config.port, '0.0.0.0', () => {
+  startVerificationCleanup();
   console.log(`\n🚀 TravelMate Backend Server`);
   console.log(`━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━`);
   console.log(`📡 Port:        ${config.port}`);
@@ -29,6 +34,7 @@ const server = app.listen(config.port, '0.0.0.0', () => {
 // Graceful shutdown
 process.on('SIGTERM', () => {
   console.log('SIGTERM received, shutting down gracefully');
+  stopVerificationCleanup();
   server.close(() => {
     console.log('Server closed');
     process.exit(0);
@@ -37,6 +43,7 @@ process.on('SIGTERM', () => {
 
 process.on('SIGINT', () => {
   console.log('\nSIGINT received, shutting down gracefully');
+  stopVerificationCleanup();
   server.close(() => {
     process.exit(0);
   });

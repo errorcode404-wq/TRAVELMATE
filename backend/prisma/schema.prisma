@@ -8,24 +8,30 @@ datasource db {
 }
 
 model User {
-  id                  String               @id @default(uuid())
-  email               String               @unique
-  name                String
-  passwordHash        String?
-  googleId            String?              @unique
-  emailVerified       Boolean              @default(false)
-  preferredCurrency   String               @default("USD")
-  travelPreferences   Json?
-  notificationPrefs   Json?
-  avatarUrl           String?
-  isActive            Boolean              @default(true)
-  createdAt           DateTime             @default(now())
-  updatedAt           DateTime             @updatedAt
-  trips               Trip[]
-  expenses            Expense[]
-  favorites           Favorite[]
-  passwordResetTokens PasswordResetToken[]
-  tripNotes           TripNote[]
+  id                     String               @id @default(uuid())
+  email                  String               @unique
+  name                   String
+  passwordHash           String?
+  googleId               String?              @unique
+  emailVerified          Boolean              @default(false)
+  verificationCodeHash   String?
+  verificationExpiresAt  DateTime?
+  verificationAttempts   Int                  @default(0)
+  verificationLastSentAt DateTime?
+  preferredCurrency      String               @default("USD")
+  travelPreferences      Json?
+  notificationPrefs      Json?
+  avatarUrl              String?
+  isActive               Boolean              @default(true)
+  createdAt              DateTime             @default(now())
+  updatedAt              DateTime             @updatedAt
+  trips                  Trip[]
+  expenses               Expense[]
+  favorites              Favorite[]
+  passwordResetTokens    PasswordResetToken[]
+  tripNotes              TripNote[]
+
+  @@index([emailVerified, verificationExpiresAt])
 }
 
 model Trip {

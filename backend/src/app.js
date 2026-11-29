@@ -9,6 +9,9 @@ const errorHandler = require('./middleware/errorHandler');
 const config = require('./config');
 
 const app = express();
+if (config.isProduction) {
+  app.set('trust proxy', 1);
+}
 
 // CORS (Configured first to ensure preflight OPTIONS requests always succeed)
 const corsOptions = {

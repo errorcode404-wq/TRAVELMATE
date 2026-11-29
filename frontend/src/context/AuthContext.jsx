@@ -68,11 +68,35 @@ export const AuthProvider = ({ children }) => {
     try {
       setError(null);
       const { data } = await api.post('/auth/register', { name, email, password });
+      return { success: true, verification: data.data };
+    } catch (err) {
+      const message = extractError(err);
+      setError(message);
+      return { success: false, error: message };
+    }
+  };
+
+  const verifyEmail = async (email, code) => {
+    try {
+      setError(null);
+      const { data } = await api.post('/auth/verify-email', { email, code });
       const { user: userData, token } = data.data;
       localStorage.setItem('token', token);
       localStorage.setItem('user', JSON.stringify(userData));
       setUser(userData);
       return { success: true };
+    } catch (err) {
+      const message = extractError(err);
+      setError(message);
+      return { success: false, error: message };
+    }
+  };
+
+  const resendVerificationCode = async (email) => {
+    try {
+      setError(null);
+      const { data } = await api.post('/auth/resend-verification', { email });
+      return { success: true, verification: data.data };
     } catch (err) {
       const message = extractError(err);
       setError(message);
@@ -110,6 +134,8 @@ export const AuthProvider = ({ children }) => {
         login,
         googleLogin,
         register,
+        verifyEmail,
+        resendVerificationCode,
         logout,
         updateUser,
         fetchUser,

@@ -6,6 +6,8 @@ const {
   googleLogin,
   logout,
   getMe,
+  verifyEmail,
+  resendVerificationCode,
   forgotPassword,
   resetPassword,
   updateProfile,
@@ -17,15 +19,36 @@ const {
   registerSchema,
   loginSchema,
   googleLoginSchema,
+  emailVerificationSchema,
+  resendVerificationSchema,
   forgotPasswordSchema,
   resetPasswordSchema,
   updateProfileSchema,
 } = require('../validators/authValidator');
-const { authLimiter } = require('../middleware/rateLimiter');
+const {
+  authLimiter,
+  signupLimiter,
+  verificationLimiter,
+  resendVerificationLimiter,
+} = require('../middleware/rateLimiter');
 
-router.post('/register', authLimiter, validate(registerSchema), register);
+router.post('/register', authLimiter, signupLimiter, validate(registerSchema), register);
 router.post('/login', authLimiter, validate(loginSchema), login);
 router.post('/google', authLimiter, validate(googleLoginSchema), googleLogin);
+router.post(
+  '/verify-email',
+  authLimiter,
+  verificationLimiter,
+  validate(emailVerificationSchema),
+  verifyEmail
+);
+router.post(
+  '/resend-verification',
+  authLimiter,
+  resendVerificationLimiter,
+  validate(resendVerificationSchema),
+  resendVerificationCode
+);
 router.post('/logout', authenticateToken, logout);
 router.get('/me', authenticateToken, getMe);
 router.post('/forgot-password', authLimiter, validate(forgotPasswordSchema), forgotPassword);

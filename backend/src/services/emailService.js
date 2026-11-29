@@ -1,20 +1,48 @@
 const nodemailer = require('nodemailer');
 const config = require('../config');
 
-const sendPasswordResetEmail = async (email, resetUrl) => {
+const createTransporter = () => {
   if (!config.smtpHost || !config.smtpUser || !config.smtpPassword || !config.smtpFrom) {
-    throw new Error('SMTP_HOST, SMTP_USER, SMTP_PASSWORD, and SMTP_FROM must be configured');
+    throw new Error('SMTP email settings must be configured');
   }
 
-  const transporter = nodemailer.createTransport({
+  const secure = config.smtpSecure || config.smtpPort === 465;
+  return nodemailer.createTransport({
     host: config.smtpHost,
     port: config.smtpPort,
-    secure: config.smtpSecure || config.smtpPort === 465,
+    secure,
+    requireTLS: !secure,
     auth: {
       user: config.smtpUser,
       pass: config.smtpPassword,
     },
   });
+};
+
+const escapeHtml = (value) => value.replace(/[&<>"']/g, (character) => ({
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  "'": '&#39;',
+}[character]));
+
+const sendEmailVerificationCode = async (email, name, code) => {
+  const transporter = createTransporter();
+  const safeName = escapeHtml(name);
+  const text = `Hello ${name},\n\nYour TravelMate verification code is ${code}. It expires in 5 minutes. If you did not create this account, you can ignore this email.`;
+
+  await transporter.sendMail({
+    from: config.smtpFrom,
+    to: email,
+    subject: 'Verify your TravelMate email',
+    text,
+    html: `<p>Hello ${safeName},</p><p>Your TravelMate verification code is <strong>${code}</strong>.</p><p>This code expires in 5 minutes. If you did not create this account, you can ignore this email.</p>`,
+  });
+};
+
+const sendPasswordResetEmail = async (email, resetUrl) => {
+  const transporter = createTransporter();
 
   await transporter.sendMail({
     from: config.smtpFrom,
@@ -25,4 +53,4 @@ const sendPasswordResetEmail = async (email, resetUrl) => {
   });
 };
 
-module.exports = { sendPasswordResetEmail };
+module.exports = { sendEmailVerificationCode, sendPasswordResetEmail };
