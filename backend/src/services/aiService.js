@@ -65,7 +65,11 @@ const generatedItinerarySchema = z.object({
  * Generates an itinerary using Google Gemini models
  */
 async function generateItineraryPlan(preferences, signal = null) {
-  const apiKey = config.geminiApiKey || process.env.GEMINI_API_KEY;
+  const apiKey =
+    config.geminiItineraryApiKey ||
+    process.env.GEMINI_ITINERARY_API_KEY ||
+    config.geminiApiKey ||
+    process.env.GEMINI_API_KEY;
 
   if (!apiKey) {
     throw new Error('MISSING_API_KEY: Google Gemini API key is not configured on the backend. Please add GEMINI_API_KEY to your environment variables.');

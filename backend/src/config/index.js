@@ -1,4 +1,5 @@
-require('dotenv').config();
+const path = require('path');
+require('dotenv').config({ path: path.resolve(__dirname, '../../.env') });
 
 const config = {
   port: parseInt(process.env.PORT) || 5000,
@@ -7,6 +8,7 @@ const config = {
   jwtSecret: process.env.JWT_SECRET || 'dev_secret_change_in_production_min_32_chars',
   cookieSecret: process.env.COOKIE_SECRET || 'dev_cookie_secret',
   geminiApiKey: process.env.GEMINI_API_KEY,
+  geminiItineraryApiKey: process.env.GEMINI_ITINERARY_API_KEY,
   geminiModel: process.env.GEMINI_MODEL || 'gemini-3.5-flash',
   openweatherApiKey: process.env.OPENWEATHER_API_KEY,
   unsplashAccessKey: process.env.UNSPLASH_ACCESS_KEY,
