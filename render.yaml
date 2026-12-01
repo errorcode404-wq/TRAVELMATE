@@ -48,4 +48,4 @@ services:
         destination: /index.html
     envVars:
       - key: VITE_API_URL
-        value: https://travelmate-3102.onrender.com/api
+        value: https://travelmate-1-2uj8.onrender.com/api

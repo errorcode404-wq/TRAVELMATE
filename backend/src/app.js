@@ -41,6 +41,15 @@ app.use(cookieParser(config.cookieSecret));
 // Rate limiting
 app.use('/api/', apiLimiter);
 
+// Root endpoint
+app.get('/', (req, res) => {
+  res.json({
+    success: true,
+    message: 'TravelMate Backend API is running',
+    health: '/api/health',
+  });
+});
+
 // Health check (before auth)
 app.get('/api/health', async (req, res) => {
   let dbStatus = 'unknown';
