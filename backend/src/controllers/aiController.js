@@ -2,7 +2,41 @@ const { generateItineraryPlan, aiTravelChat } = require('../services/aiService')
 const { prisma } = require('../config/database');
 const { successResponse, errorResponse } = require('../utils/response');
 
+// Track active Gemini API requests per user so Stop cancels the upstream Gemini call immediately
+const activeItineraryGenerations = new Map();
+
+const registerGenerationController = (userId, requestId, controller) => {
+  if (!activeItineraryGenerations.has(userId)) {
+    activeItineraryGenerations.set(userId, new Map());
+  }
+  activeItineraryGenerations.get(userId).set(requestId, controller);
+};
+
+const unregisterGenerationController = (userId, requestId, controller) => {
+  const userMap = activeItineraryGenerations.get(userId);
+  if (!userMap) return;
+  if (userMap.get(requestId) === controller) {
+    userMap.delete(requestId);
+  }
+  if (userMap.size === 0) {
+    activeItineraryGenerations.delete(userId);
+  }
+};
+
 const generateItinerary = async (req, res, next) => {
+  const userId = req.user.id;
+  const requestId = req.body.requestId || `req_${Date.now()}`;
+  const abortController = new AbortController();
+
+  registerGenerationController(userId, requestId, abortController);
+
+  const handleClientDisconnect = () => {
+    if (!res.writableEnded) {
+      abortController.abort();
+    }
+  };
+  res.on('close', handleClientDisconnect);
+
   try {
     const preferences = req.body;
 
@@ -10,19 +44,62 @@ const generateItinerary = async (req, res, next) => {
       return errorResponse(res, 'startLocation and destinations are required for itinerary generation', 400);
     }
 
-    const plan = await generateItineraryPlan(preferences);
+    const plan = await generateItineraryPlan(preferences, abortController.signal);
+    if (abortController.signal.aborted || res.writableEnded) {
+      return;
+    }
     return successResponse(res, { plan }, 'AI itinerary generated successfully');
   } catch (err) {
-    if (err.message && err.message.startsWith('MISSING_API_KEY')) {
-      return res.status(503).json({
-        success: false,
-        configured: false,
-        message: err.message,
-        tip: 'To enable AI generation, add GEMINI_API_KEY to backend/.env',
-      });
+    if (
+      abortController.signal.aborted ||
+      err?.name === 'AbortError' ||
+      err?.message?.toLowerCase().includes('aborted')
+    ) {
+      if (!res.writableEnded) {
+        return res.status(499).json({
+          success: false,
+          aborted: true,
+          message: 'Gemini API generation stopped by user',
+        });
+      }
+      return;
     }
-    next(err);
+    if (err.message && err.message.startsWith('MISSING_API_KEY')) {
+      console.error('[AI Itinerary Error] Missing Gemini API key');
+      return errorResponse(res, 'AI itinerary generation is currently unavailable. Please try again later.', 503);
+    }
+    console.error('[AI Itinerary Error]', err);
+    return errorResponse(res, 'AI itinerary generation is temporarily unavailable. Please try again shortly.', 503);
+  } finally {
+    res.off('close', handleClientDisconnect);
+    unregisterGenerationController(userId, requestId, abortController);
   }
+};
+
+const stopItineraryGeneration = (req, res) => {
+  const userId = req.user.id;
+  const { requestId } = req.body || {};
+  const userMap = activeItineraryGenerations.get(userId);
+
+  let stopped = false;
+  if (userMap) {
+    if (requestId && userMap.has(requestId)) {
+      userMap.get(requestId).abort();
+      userMap.delete(requestId);
+      stopped = true;
+    } else {
+      for (const controller of userMap.values()) {
+        controller.abort();
+        stopped = true;
+      }
+      userMap.clear();
+    }
+    if (userMap.size === 0) {
+      activeItineraryGenerations.delete(userId);
+    }
+  }
+
+  return successResponse(res, { stopped }, 'Gemini API generation stopped');
 };
 
 const saveGeneratedItinerary = async (req, res, next) => {
@@ -380,6 +457,7 @@ const chat = async (req, res, next) => {
 
 module.exports = {
   generateItinerary,
+  stopItineraryGeneration,
   saveGeneratedItinerary,
   syncTripAiBudget,
   chat,

@@ -1,7 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Sparkles,
+  Square,
   Plane,
   Calendar,
   Wallet,
@@ -177,33 +178,77 @@ const AIPlanner = () => {
   const [saving, setSaving] = useState(false);
   const [generatedPlan, setGeneratedPlan] = useState(null);
   const [errorMsg, setErrorMsg] = useState('');
-  const [configTip, setConfigTip] = useState(null);
+  const abortControllerRef = useRef(null);
+  const requestIdRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+      }
+      if (requestIdRef.current) {
+        const activeId = requestIdRef.current;
+        requestIdRef.current = null;
+        api.post('/ai/stop-itinerary', { requestId: activeId }).catch(() => {});
+      }
+    };
+  }, []);
+
+  const handleStop = () => {
+    const activeId = requestIdRef.current;
+    requestIdRef.current = null;
+
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+    setGenerating(false);
+
+    if (activeId) {
+      api.post('/ai/stop-itinerary', { requestId: activeId }).catch(() => {});
+    }
+  };
 
   const handleGenerate = async (e) => {
     e.preventDefault();
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+    }
+
+    const controller = new AbortController();
+    const requestId = `req_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    abortControllerRef.current = controller;
+    requestIdRef.current = requestId;
+
     setGenerating(true);
     setErrorMsg('');
-    setConfigTip(null);
 
     try {
       const payload = {
         ...formData,
+        requestId,
         destinations: formData.destinations.split(',').map((d) => d.trim()).filter(Boolean),
         days: parseInt(formData.days) || 3,
         numTravelers: parseInt(formData.numTravelers) || 1,
         budget: formData.budget ? parseFloat(formData.budget) : undefined,
       };
 
-      const { data } = await api.post('/ai/generate-itinerary', payload);
+      const { data } = await api.post('/ai/generate-itinerary', payload, {
+        signal: controller.signal,
+      });
       setGeneratedPlan(data.data.plan);
     } catch (err) {
-      if (err.response?.status === 503 && err.response?.data?.configured === false) {
-        setConfigTip(err.response.data.tip || 'Please configure GEMINI_API_KEY in backend/.env');
-        setErrorMsg('Google Gemini API Key is not configured on the backend server.');
-      } else {
-        setErrorMsg(extractError(err));
+      if (err?.code === 'ERR_CANCELED' || err?.name === 'CanceledError' || err?.name === 'AbortError') {
+        return;
       }
+      setErrorMsg('Unable to generate your itinerary right now. Please try again in a moment.');
     } finally {
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
+      if (requestIdRef.current === requestId) {
+        requestIdRef.current = null;
+      }
       setGenerating(false);
     }
   };
@@ -250,10 +295,10 @@ const AIPlanner = () => {
         <div>
           <div className="flex items-center gap-2 mb-1">
             <Sparkles className="text-electric-cyan" size={20} />
-            <h2 className="text-xl font-bold text-white">Google Gemini AI Itinerary Studio</h2>
+            <h2 className="text-xl font-bold text-white">AI Itinerary Studio</h2>
           </div>
           <p className="text-xs text-white/50 max-w-xl">
-            Input your starting point, destinations, dates, and stylistic desires. The AI generates verified JSON day-by-day itineraries with estimated expenses.
+            Input your starting point, destinations, dates, and travel style to create personalized day-by-day itineraries with estimated expenses.
           </p>
         </div>
       </div>
@@ -383,16 +428,29 @@ const AIPlanner = () => {
               />
             </div>
 
-            <Button
-              type="submit"
-              variant="gradient"
-              size="lg"
-              loading={generating}
-              fullWidth
-              icon={Sparkles}
-            >
-              Generate Itinerary
-            </Button>
+            <div className="flex items-center gap-3 pt-1">
+              <Button
+                type="submit"
+                variant="gradient"
+                size="lg"
+                loading={generating}
+                className="flex-1"
+                icon={Sparkles}
+              >
+                Generate Itinerary
+              </Button>
+              <Button
+                type="button"
+                variant="danger"
+                size="lg"
+                disabled={!generating}
+                onClick={handleStop}
+                className="shrink-0"
+                icon={Square}
+              >
+                Stop
+              </Button>
+            </div>
           </form>
         </div>
 
@@ -406,23 +464,14 @@ const AIPlanner = () => {
               </div>
               <h3 className="text-lg font-bold text-white mb-2">Analyzing Destinations & Crafting Itinerary...</h3>
               <p className="text-xs text-white/50 max-w-sm leading-relaxed">
-                Google Gemini is assembling optimal attractions, dining, and transportation schedules based on your preferences.
+                Our AI planner is assembling optimal attractions, dining, and transportation schedules based on your preferences.
               </p>
             </div>
           ) : errorMsg ? (
-            <div className="glass-card p-8 border border-red-500/30 bg-red-500/5 text-center space-y-4">
+            <div className="glass-card p-8 border border-red-500/30 bg-red-500/5 text-center space-y-3">
               <AlertCircle size={36} className="text-red-400 mx-auto" />
               <h3 className="text-lg font-bold text-white">Generation Unavailable</h3>
-              <p className="text-sm text-red-300 max-w-md mx-auto">{errorMsg}</p>
-              {configTip && (
-                <div className="p-4 bg-white/5 border border-white/10 rounded-xl max-w-md mx-auto text-xs text-white/70 text-left">
-                  <p className="font-semibold text-white mb-1">Configuration Required:</p>
-                  <p>{configTip}</p>
-                  <p className="mt-2 text-white/40 font-mono text-[11px]">
-                    Edit: travelTrove/backend/.env -&gt; GEMINI_API_KEY=AIzaSy...
-                  </p>
-                </div>
-              )}
+              <p className="text-sm text-white/60 max-w-md mx-auto">{errorMsg}</p>
             </div>
           ) : generatedPlan ? (
             <div className="glass-card p-6 sm:p-8 border border-white/10 space-y-8">

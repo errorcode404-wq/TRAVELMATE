@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Settings as SettingsIcon, User, Lock, Wallet, Bell, Shield, Save, Check } from 'lucide-react';
+import { User, Save, Check } from 'lucide-react';
 import DashboardLayout from '../layouts/DashboardLayout';
 import { useAuth } from '../context/AuthContext';
 import api, { extractError } from '../services/api';
@@ -16,17 +16,8 @@ const Settings = () => {
     travelPreferences: user?.travelPreferences || ['cultural', 'food'],
   });
 
-  const [passwordForm, setPasswordForm] = useState({
-    currentPassword: '',
-    newPassword: '',
-    confirmPassword: '',
-  });
-
   const [profileSaving, setProfileSaving] = useState(false);
   const [profileSuccess, setProfileSuccess] = useState(false);
-  const [passwordSaving, setPasswordSaving] = useState(false);
-  const [passwordSuccess, setPasswordSuccess] = useState(false);
-  const [passwordError, setPasswordError] = useState('');
 
   const handleUpdateProfile = async (e) => {
     e.preventDefault();
@@ -41,38 +32,6 @@ const Settings = () => {
       alert(extractError(err));
     } finally {
       setProfileSaving(false);
-    }
-  };
-
-  const handleChangePassword = async (e) => {
-    e.preventDefault();
-    setPasswordError('');
-    setPasswordSuccess(false);
-
-    if (passwordForm.newPassword.length < 8) {
-      setPasswordError('New password must be at least 8 characters.');
-      return;
-    }
-
-    if (passwordForm.newPassword !== passwordForm.confirmPassword) {
-      setPasswordError('New passwords do not match.');
-      return;
-    }
-
-    setPasswordSaving(true);
-    try {
-      await api.put('/auth/change-password', {
-        currentPassword: passwordForm.currentPassword,
-        newPassword: passwordForm.newPassword,
-      });
-
-      setPasswordSuccess(true);
-      setPasswordForm({ currentPassword: '', newPassword: '', confirmPassword: '' });
-      setTimeout(() => setPasswordSuccess(false), 3000);
-    } catch (err) {
-      setPasswordError(extractError(err));
-    } finally {
-      setPasswordSaving(false);
     }
   };
 
@@ -178,74 +137,6 @@ const Settings = () => {
             <div className="pt-4 border-t border-white/10 flex justify-end">
               <Button type="submit" variant="gradient" size="md" loading={profileSaving} icon={Save}>
                 Save Profile
-              </Button>
-            </div>
-          </form>
-        </div>
-
-        {/* Change Password Card */}
-        <div className="glass-card p-6 sm:p-8 border border-white/10 space-y-6">
-          <div className="flex items-center justify-between border-b border-white/10 pb-4">
-            <h3 className="text-base font-bold text-white flex items-center gap-2">
-              <Lock size={18} className="text-violet" />
-              Security & Password
-            </h3>
-            {passwordSuccess && (
-              <span className="text-xs font-bold text-emerald-400 flex items-center gap-1">
-                <Check size={14} /> Password Updated
-              </span>
-            )}
-          </div>
-
-          {passwordError && (
-            <div className="p-3 bg-red-500/10 border border-red-500/30 rounded-xl text-xs text-red-400">
-              {passwordError}
-            </div>
-          )}
-
-          <form onSubmit={handleChangePassword} className="space-y-4 max-w-lg">
-            <Input
-              label="Current Password"
-              type="password"
-              placeholder="••••••••"
-              value={passwordForm.currentPassword}
-              onChange={(e) =>
-                setPasswordForm({ ...passwordForm, currentPassword: e.target.value })
-              }
-              required
-            />
-
-            <Input
-              label="New Password (min 8 characters)"
-              type="password"
-              placeholder="••••••••"
-              value={passwordForm.newPassword}
-              onChange={(e) =>
-                setPasswordForm({ ...passwordForm, newPassword: e.target.value })
-              }
-              required
-            />
-
-            <Input
-              label="Confirm New Password"
-              type="password"
-              placeholder="••••••••"
-              value={passwordForm.confirmPassword}
-              onChange={(e) =>
-                setPasswordForm({ ...passwordForm, confirmPassword: e.target.value })
-              }
-              required
-            />
-
-            <div className="pt-2">
-              <Button
-                type="submit"
-                variant="primary"
-                size="md"
-                loading={passwordSaving}
-                icon={Shield}
-              >
-                Change Password
               </Button>
             </div>
           </form>
