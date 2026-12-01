@@ -64,17 +64,11 @@ const generatedItinerarySchema = z.object({
 /**
  * Generates an itinerary using Google Gemini models
  */
-async function generateItineraryPlan(preferences, signal = null) {
+async function generateItineraryPlan(preferences) {
   const apiKey = config.geminiApiKey || process.env.GEMINI_API_KEY;
 
   if (!apiKey) {
     throw new Error('MISSING_API_KEY: Google Gemini API key is not configured on the backend. Please add GEMINI_API_KEY to your environment variables.');
-  }
-
-  if (signal?.aborted) {
-    const abortErr = new Error('Itinerary generation stopped by user');
-    abortErr.name = 'AbortError';
-    throw abortErr;
   }
 
   const genAI = new GoogleGenerativeAI(apiKey);
@@ -157,15 +151,7 @@ Return a single valid JSON object strictly complying with this structure:
 `;
 
   try {
-    const requestOptions = signal ? { signal } : undefined;
-    const result = await model.generateContent(prompt, requestOptions);
-
-    if (signal?.aborted) {
-      const abortErr = new Error('Itinerary generation stopped by user');
-      abortErr.name = 'AbortError';
-      throw abortErr;
-    }
-
+    const result = await model.generateContent(prompt);
     const text = result.response.text();
     const parsed = JSON.parse(text);
 
@@ -173,11 +159,6 @@ Return a single valid JSON object strictly complying with this structure:
     const validated = generatedItinerarySchema.parse(parsed);
     return validated;
   } catch (error) {
-    if (signal?.aborted || error?.name === 'AbortError') {
-      const abortErr = new Error('Itinerary generation stopped by user');
-      abortErr.name = 'AbortError';
-      throw abortErr;
-    }
     if (error instanceof z.ZodError) {
       console.error('[AI Validation Error]', error.errors);
       throw new Error(`AI generated response did not pass schema validation: ${error.errors.map(e => e.message).join(', ')}`);
