@@ -1,6 +1,6 @@
 import axios from 'axios';
 
-const DEFAULT_BACKEND_URL = 'https://travelmate-1-adxx.onrender.com';
+const DEFAULT_BACKEND_URL = 'https://travelmate-1-2uj8.onrender.com';
 
 let rawApiUrl = import.meta.env.VITE_API_URL || DEFAULT_BACKEND_URL;
 

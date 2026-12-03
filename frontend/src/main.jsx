@@ -6,7 +6,8 @@ import App from './App.jsx';
 import { AuthProvider } from './context/AuthContext';
 import './index.css';
 
-const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID;
+const googleClientId =
+  import.meta.env.VITE_GOOGLE_CLIENT_ID || 'GOOGLE_CLIENT_ID';
 
 const rootApp = (
   <BrowserRouter>

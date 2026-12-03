@@ -14,7 +14,8 @@ const GoogleAuthButton = ({ onError, text = 'continue_with' }) => {
   const [buttonWidth, setButtonWidth] = useState(320);
   const [submitting, setSubmitting] = useState(false);
 
-  const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID;
+  const googleClientId =
+    import.meta.env.VITE_GOOGLE_CLIENT_ID || 'GOOGLE_CLIENT_ID';
 
   useEffect(() => {
     const updateWidth = () => {
