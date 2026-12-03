@@ -1,8 +1,21 @@
+const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
+const { OAuth2Client } = require('google-auth-library');
 const { prisma } = require('../config/database');
 const { generateAccessToken, generatePasswordResetToken } = require('../utils/jwt');
 const { successResponse, errorResponse } = require('../utils/response');
 const config = require('../config');
+
+const buildSafeUser = (user) => ({
+  id: user.id,
+  name: user.name,
+  email: user.email,
+  preferredCurrency: user.preferredCurrency,
+  travelPreferences: user.travelPreferences,
+  notificationPrefs: user.notificationPrefs,
+  avatarUrl: user.avatarUrl,
+  createdAt: user.createdAt,
+});
 
 const cookieOptions = {
   httpOnly: true,
@@ -87,18 +100,76 @@ const login = async (req, res, next) => {
     const token = generateAccessToken({ userId: user.id });
     res.cookie('token', token, cookieOptions);
 
-    const safeUser = {
-      id: user.id,
-      name: user.name,
-      email: user.email,
-      preferredCurrency: user.preferredCurrency,
-      travelPreferences: user.travelPreferences,
-      notificationPrefs: user.notificationPrefs,
-      avatarUrl: user.avatarUrl,
-      createdAt: user.createdAt,
-    };
+    const safeUser = buildSafeUser(user);
 
     return successResponse(res, { user: safeUser, token }, 'Login successful');
+  } catch (err) {
+    next(err);
+  }
+};
+
+const googleAuth = async (req, res, next) => {
+  try {
+    const { credential } = req.body;
+    const googleClientId = config.googleClientId || process.env.GOOGLE_CLIENT_ID;
+
+    if (!googleClientId) {
+      return errorResponse(res, 'Google OAuth 2.0 is not configured on the server', 503);
+    }
+
+    let payload;
+    try {
+      const client = new OAuth2Client(googleClientId);
+      const ticket = await client.verifyIdToken({
+        idToken: credential,
+        audience: googleClientId,
+      });
+      payload = ticket.getPayload();
+    } catch (verifyErr) {
+      return errorResponse(res, 'Invalid or expired Google credential', 401);
+    }
+
+    if (!payload?.email || payload.email_verified === false) {
+      return errorResponse(res, 'Google account email is missing or unverified', 400);
+    }
+
+    const normalizedEmail = payload.email.toLowerCase().trim();
+    let user = await prisma.user.findUnique({
+      where: { email: normalizedEmail },
+    });
+
+    if (!user) {
+      const randomPassword = crypto.randomBytes(32).toString('hex');
+      const passwordHash = await bcrypt.hash(randomPassword, 12);
+      const fallbackName = normalizedEmail.split('@')[0] || 'Traveler';
+
+      user = await prisma.user.create({
+        data: {
+          name: payload.name?.trim() || fallbackName,
+          email: normalizedEmail,
+          passwordHash,
+          avatarUrl: payload.picture || null,
+          preferredCurrency: 'USD',
+          travelPreferences: ['cultural', 'adventure'],
+          notificationPrefs: { emailUpdates: true, tripReminders: true },
+        },
+      });
+    } else {
+      if (!user.isActive) {
+        return errorResponse(res, 'User account is deactivated', 401);
+      }
+      if (!user.avatarUrl && payload.picture) {
+        user = await prisma.user.update({
+          where: { id: user.id },
+          data: { avatarUrl: payload.picture },
+        });
+      }
+    }
+
+    const token = generateAccessToken({ userId: user.id });
+    res.cookie('token', token, cookieOptions);
+
+    return successResponse(res, { user: buildSafeUser(user), token }, 'Google sign-in successful');
   } catch (err) {
     next(err);
   }
@@ -231,6 +302,7 @@ const changePassword = async (req, res, next) => {
 module.exports = {
   register,
   login,
+  googleAuth,
   logout,
   getMe,
   forgotPassword,

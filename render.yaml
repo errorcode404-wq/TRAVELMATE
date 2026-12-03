@@ -28,6 +28,8 @@ services:
         generateValue: true
       - key: GEMINI_API_KEY
         sync: false
+      - key: GOOGLE_CLIENT_ID
+        value: GOOGLE_CLIENT_ID
       - key: FRONTEND_URL
         fromService:
           type: web
@@ -49,3 +51,5 @@ services:
     envVars:
       - key: VITE_API_URL
         value: https://travelmate-1-2uj8.onrender.com/api
+      - key: VITE_GOOGLE_CLIENT_ID
+        value: VITE_GOOGLE_CLIENT_ID

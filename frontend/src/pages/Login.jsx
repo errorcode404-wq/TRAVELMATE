@@ -6,6 +6,7 @@ import { useAuth } from '../context/AuthContext';
 import Button from '../components/common/Button';
 import Input from '../components/common/Input';
 import InnerVideoBackground from '../components/layout/InnerVideoBackground';
+import GoogleAuthButton from '../components/auth/GoogleAuthButton';
 
 const Login = () => {
   const { user, login } = useAuth();
@@ -126,6 +127,8 @@ const Login = () => {
               </Button>
             </div>
           </form>
+
+          <GoogleAuthButton onError={setErrorMsg} text="signin_with" />
 
           {/* Quick Demo credentials filler */}
           <div className="mt-5 p-3 bg-white/5 border border-white/10 rounded-xl flex items-center justify-between text-xs">

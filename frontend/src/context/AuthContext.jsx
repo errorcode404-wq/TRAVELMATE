@@ -62,6 +62,22 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
+  const googleLogin = async (credential) => {
+    try {
+      setError(null);
+      const { data } = await api.post('/auth/google', { credential });
+      const { user: userData, token } = data.data;
+      localStorage.setItem('token', token);
+      localStorage.setItem('user', JSON.stringify(userData));
+      setUser(userData);
+      return { success: true };
+    } catch (err) {
+      const message = extractError(err);
+      setError(message);
+      return { success: false, error: message };
+    }
+  };
+
   const logout = async () => {
     try {
       await api.post('/auth/logout');
@@ -91,6 +107,7 @@ export const AuthProvider = ({ children }) => {
         error,
         login,
         register,
+        googleLogin,
         logout,
         updateUser,
         fetchUser,

@@ -6,6 +6,7 @@ import { useAuth } from '../context/AuthContext';
 import Button from '../components/common/Button';
 import Input from '../components/common/Input';
 import InnerVideoBackground from '../components/layout/InnerVideoBackground';
+import GoogleAuthButton from '../components/auth/GoogleAuthButton';
 
 const Register = () => {
   const { user, register } = useAuth();
@@ -169,6 +170,8 @@ const Register = () => {
               </Button>
             </div>
           </form>
+
+          <GoogleAuthButton onError={setErrorMsg} text="signup_with" />
 
           <div className="mt-6 pt-6 border-t border-white/10 text-center text-xs text-white/50">
             Already have an account?{' '}

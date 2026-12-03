@@ -9,6 +9,8 @@ const config = {
   cookieSecret: process.env.COOKIE_SECRET || 'dev_cookie_secret',
   geminiApiKey: process.env.GEMINI_API_KEY,
   geminiModel: process.env.GEMINI_MODEL || 'gemini-3.6-flash',
+  googleClientId:
+    process.env.GOOGLE_CLIENT_ID || 'GOOGLE_CLIENT_ID',
   openweatherApiKey: process.env.OPENWEATHER_API_KEY,
   unsplashAccessKey: process.env.UNSPLASH_ACCESS_KEY,
   frontendUrl: process.env.FRONTEND_URL || 'https://travelmate-frontend-voed.onrender.com',

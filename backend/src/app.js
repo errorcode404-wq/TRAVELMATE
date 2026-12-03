@@ -48,6 +48,7 @@ app.options('*', cors(corsOptions));
 
 // Security headers
 app.use(helmet({
+  crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
   crossOriginResourcePolicy: { policy: 'cross-origin' },
 }));
 
