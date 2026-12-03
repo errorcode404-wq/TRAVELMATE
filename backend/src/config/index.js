@@ -8,12 +8,16 @@ const config = {
   jwtSecret: process.env.JWT_SECRET || 'dev_secret_change_in_production_min_32_chars',
   cookieSecret: process.env.COOKIE_SECRET || 'dev_cookie_secret',
   geminiApiKey: process.env.GEMINI_API_KEY,
+<<<<<<< HEAD
   geminiModel: process.env.GEMINI_MODEL || 'gemini-3.6-flash',
   googleClientId:
     process.env.GOOGLE_CLIENT_ID || 'GOOGLE_CLIENT_ID',
+=======
+  geminiModel: process.env.GEMINI_MODEL || 'gemini-3.5-flash',
+>>>>>>> parent of 4d1111b (chore(config): update default Gemini model and frontend URL)
   openweatherApiKey: process.env.OPENWEATHER_API_KEY,
   unsplashAccessKey: process.env.UNSPLASH_ACCESS_KEY,
-  frontendUrl: process.env.FRONTEND_URL || 'https://travelmate-frontend-voed.onrender.com',
+  frontendUrl: process.env.FRONTEND_URL || 'http://localhost:5173',
   isProduction: process.env.NODE_ENV === 'production',
 };
 
