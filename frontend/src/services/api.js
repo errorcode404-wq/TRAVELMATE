@@ -1,6 +1,22 @@
 import axios from 'axios';
 
-let rawApiUrl = import.meta.env.VITE_API_URL || 'https://travelmate-1-adxx.onrender.com';
+const DEFAULT_BACKEND_URL = 'https://travelmate-1-adxx.onrender.com';
+
+let rawApiUrl = import.meta.env.VITE_API_URL || DEFAULT_BACKEND_URL;
+
+// Prevent deployed production sites (HTTPS) from calling localhost or the suspended backend URL
+if (
+  typeof window !== 'undefined' &&
+  window.location.protocol === 'https:' &&
+  (
+    rawApiUrl.includes('localhost') ||
+    rawApiUrl.includes('127.0.0.1') ||
+    rawApiUrl.includes('travelmaterecentbk.onrender.com')
+  )
+) {
+  rawApiUrl = DEFAULT_BACKEND_URL;
+}
+
 if (!rawApiUrl.startsWith('http://') && !rawApiUrl.startsWith('https://')) {
   rawApiUrl = `https://${rawApiUrl}`;
 }

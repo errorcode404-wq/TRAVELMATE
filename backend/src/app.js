@@ -10,9 +10,32 @@ const config = require('./config');
 
 const app = express();
 
+// Trust reverse proxy headers on Render (required by express-rate-limit)
+app.set('trust proxy', 1);
+
 // CORS (Configured first to ensure preflight OPTIONS requests always succeed)
+const allowedOrigins = [
+  'https://travelmate-g1zc.onrender.com',
+  'https://travelmate-back-zntn.onrender.com',
+  'http://localhost:5173',
+  'http://127.0.0.1:5173',
+  config.frontendUrl ? config.frontendUrl.replace(/\/$/, '') : null,
+].filter(Boolean);
+
 const corsOptions = {
-  origin: true, // Dynamically reflects request origin; fully compatible with credentials: true
+  origin: (origin, callback) => {
+    // Allow requests with no origin, configured frontend URLs, Render deployments, and localhost
+    if (
+      !origin ||
+      allowedOrigins.includes(origin) ||
+      origin.endsWith('.onrender.com') ||
+      origin.startsWith('http://localhost:') ||
+      origin.startsWith('http://127.0.0.1:')
+    ) {
+      return callback(null, true);
+    }
+    return callback(new Error('Not allowed by CORS'));
+  },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept', 'x-api-key', 'X-API-KEY'],
@@ -25,6 +48,7 @@ app.options('*', cors(corsOptions));
 
 // Security headers
 app.use(helmet({
+  crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
   crossOriginResourcePolicy: { policy: 'cross-origin' },
 }));
 
@@ -40,6 +64,15 @@ app.use(cookieParser(config.cookieSecret));
 
 // Rate limiting
 app.use('/api/', apiLimiter);
+
+// Root endpoint
+app.get('/', (req, res) => {
+  res.json({
+    success: true,
+    message: 'TravelMate Backend API is running',
+    health: '/api/health',
+  });
+});
 
 // Health check (before auth)
 app.get('/api/health', async (req, res) => {

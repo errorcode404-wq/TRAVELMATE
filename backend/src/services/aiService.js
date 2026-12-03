@@ -61,104 +61,121 @@ const generatedItinerarySchema = z.object({
   packingRecommendations: z.array(z.string()).default([]),
 });
 
+const ITINERARY_CACHE_TTL_MS = 15 * 60 * 1000;
+const ITINERARY_CACHE_MAX_SIZE = 50;
+const itineraryCache = new Map();
+
+function buildItineraryCacheKey(preferences) {
+  const destinations = Array.isArray(preferences.destinations)
+    ? preferences.destinations.map((d) => String(d).trim().toLowerCase())
+    : String(preferences.destinations || '').split(',').map((d) => d.trim().toLowerCase()).filter(Boolean);
+
+  return JSON.stringify({
+    startLocation: String(preferences.startLocation || '').trim().toLowerCase(),
+    destinations,
+    days: parseInt(preferences.days, 10) || 3,
+    startDate: preferences.startDate || '',
+    endDate: preferences.endDate || '',
+    numTravelers: parseInt(preferences.numTravelers, 10) || 1,
+    budget: preferences.budget || '',
+    currency: String(preferences.currency || 'USD').toUpperCase(),
+    travelStyle: String(preferences.travelStyle || 'balanced').toLowerCase(),
+    transportationPreference: String(preferences.transportationPreference || '').toLowerCase(),
+    accommodationPreference: String(preferences.accommodationPreference || '').toLowerCase(),
+    interests: String(preferences.interests || '').trim().toLowerCase(),
+    specialRequirements: String(preferences.specialRequirements || '').trim().toLowerCase(),
+  });
+}
+
+function getCachedItinerary(key) {
+  const entry = itineraryCache.get(key);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    itineraryCache.delete(key);
+    return null;
+  }
+  return entry.plan;
+}
+
+function setCachedItinerary(key, plan) {
+  if (itineraryCache.size >= ITINERARY_CACHE_MAX_SIZE) {
+    const oldestKey = itineraryCache.keys().next().value;
+    if (oldestKey) itineraryCache.delete(oldestKey);
+  }
+  itineraryCache.set(key, { plan, expiresAt: Date.now() + ITINERARY_CACHE_TTL_MS });
+}
+
 /**
- * Generates an itinerary using Google Gemini models
+ * Generates an itinerary using Google Gemini models (token-optimized with caching & compact schema)
  */
-async function generateItineraryPlan(preferences) {
+async function generateItineraryPlan(preferences, signal = null) {
   const apiKey = config.geminiApiKey || process.env.GEMINI_API_KEY;
 
   if (!apiKey) {
     throw new Error('MISSING_API_KEY: Google Gemini API key is not configured on the backend. Please add GEMINI_API_KEY to your environment variables.');
   }
 
+  if (signal?.aborted) {
+    const abortErr = new Error('Itinerary generation stopped by user');
+    abortErr.name = 'AbortError';
+    throw abortErr;
+  }
+
+  const cacheKey = buildItineraryCacheKey(preferences);
+  const cachedPlan = getCachedItinerary(cacheKey);
+  if (cachedPlan) {
+    return cachedPlan;
+  }
+
+  const daysCount = Math.max(1, Math.min(14, parseInt(preferences.days, 10) || 3));
+  const currency = preferences.currency || 'USD';
+  const destinationsText = Array.isArray(preferences.destinations)
+    ? preferences.destinations.join(', ')
+    : preferences.destinations;
+  const maxOutputTokens = Math.min(6000, Math.max(1800, daysCount * 450 + 700));
+
   const genAI = new GoogleGenerativeAI(apiKey);
-  const activeModelName = config.geminiModel || 'gemini-3.5-flash';
+  const activeModelName = config.geminiModel || 'gemini-3.6-flash';
   const model = genAI.getGenerativeModel({
     model: activeModelName,
     generationConfig: {
       responseMimeType: 'application/json',
-      temperature: 0.4,
+      temperature: 0.35,
+      maxOutputTokens,
     },
   });
 
-  const prompt = `
-You are TravelMate's master AI travel planner. Create a comprehensive, realistic, and highly structured travel itinerary based on these traveler preferences:
-
-Starting Location: ${preferences.startLocation}
-Destination(s): ${Array.isArray(preferences.destinations) ? preferences.destinations.join(', ') : preferences.destinations}
-Duration: ${preferences.days || 3} days
-Departure Date: ${preferences.startDate || 'Flexible'}
-Return Date: ${preferences.endDate || 'Flexible'}
-Number of Travelers: ${preferences.numTravelers || 1}
-Budget Tier / Amount: ${preferences.budget ? `${preferences.budget} ${preferences.currency || 'USD'}` : 'Moderate'}
-Currency: ${preferences.currency || 'USD'}
-Travel Style: ${preferences.travelStyle || 'Balanced Explorer'}
-Transportation Preference: ${preferences.transportationPreference || 'Mixed / Public & Rail'}
-Accommodation Preference: ${preferences.accommodationPreference || 'Boutique Hotel / Well-rated'}
-Interests: ${preferences.interests || 'Culture, Food, Scenic Sights, Local Gems'}
-Special Requirements: ${preferences.specialRequirements || 'None'}
-
-Return a single valid JSON object strictly complying with this structure:
-{
-  "tripOverview": "Detailed summary describing the trip narrative...",
-  "destinations": ["City 1", "City 2"],
-  "days": [
-    {
-      "dayNumber": 1,
-      "date": "YYYY-MM-DD or empty",
-      "location": "City/Region",
-      "summary": "Focus of the day",
-      "weatherNote": "Expected weather advice",
-      "morning": [
-        {
-          "name": "Activity Name",
-          "description": "Specific details",
-          "timeOfDay": "morning",
-          "startTime": "09:00",
-          "endTime": "11:30",
-          "estimatedCost": 25,
-          "currency": "${preferences.currency || 'USD'}",
-          "category": "museum / sight / food / transport",
-          "location": "Specific address or landmark",
-          "latitude": 48.8566,
-          "longitude": 2.3522,
-          "notes": "Helpful insider tip"
-        }
-      ],
-      "afternoon": [...],
-      "evening": [...]
-    }
-  ],
-  "estimatedExpenses": {
-    "transportation": 150,
-    "accommodation": 400,
-    "food": 250,
-    "activities": 180,
-    "miscellaneous": 70,
-    "totalEstimated": 1050,
-    "currency": "${preferences.currency || 'USD'}"
-  },
-  "accommodationSuggestions": [
-    { "name": "Hotel Name", "type": "Hotel", "area": "Neighborhood", "priceRange": "$$$", "description": "Why it fits" }
-  ],
-  "transportationSuggestions": [
-    { "mode": "Train/Flight", "from": "A", "to": "B", "estimatedCost": "$45", "tips": "Book in advance" }
-  ],
-  "travelTips": ["Tip 1", "Tip 2"],
-  "safetyConsiderations": ["Safety advisory 1", "Emergency numbers"],
-  "packingRecommendations": ["Essential item 1", "Adapter type"]
-}
-`;
+  const prompt = [
+    `Create a ${daysCount}-day JSON travel itinerary.`,
+    `From:${preferences.startLocation}|To:${destinationsText}|Travelers:${preferences.numTravelers || 1}|Budget:${preferences.budget ? `${preferences.budget} ${currency}` : 'Moderate'}|Currency:${currency}|Style:${preferences.travelStyle || 'Balanced'}|Dates:${preferences.startDate || 'Flex'}-${preferences.endDate || 'Flex'}|Transport:${preferences.transportationPreference || 'Mixed'}|Stay:${preferences.accommodationPreference || 'Hotel'}|Interests:${preferences.interests || 'Top sights,food'}|Notes:${preferences.specialRequirements || 'None'}.`,
+    `Rules:1 concise activity per slot(morning/afternoon/evening),<=15 words/description,brief weatherNote & notes,max 2 items per suggestions/tips/safety/packing arrays,numeric estimatedExpenses summing to totalEstimated in ${currency}.`,
+    `Schema:{"tripOverview":str,"destinations":[str],"days":[{"dayNumber":int,"date":str,"location":str,"summary":str,"weatherNote":str,"morning":[ACT],"afternoon":[ACT],"evening":[ACT]}],"estimatedExpenses":{"transportation":num,"accommodation":num,"food":num,"activities":num,"miscellaneous":num,"totalEstimated":num,"currency":"${currency}"},"accommodationSuggestions":[{"name":str,"type":str,"area":str,"priceRange":str,"description":str}],"transportationSuggestions":[{"mode":str,"from":str,"to":str,"estimatedCost":str,"tips":str}],"travelTips":[str],"safetyConsiderations":[str],"packingRecommendations":[str]}`,
+    `ACT={"name":str,"description":str,"timeOfDay":"morning|afternoon|evening|night","startTime":"HH:MM","endTime":"HH:MM","estimatedCost":num,"currency":"${currency}","category":str,"location":str,"latitude":num,"longitude":num,"notes":str}`,
+  ].join('\n');
 
   try {
-    const result = await model.generateContent(prompt);
+    const requestOptions = signal ? { signal } : undefined;
+    const result = await model.generateContent(prompt, requestOptions);
+
+    if (signal?.aborted) {
+      const abortErr = new Error('Itinerary generation stopped by user');
+      abortErr.name = 'AbortError';
+      throw abortErr;
+    }
+
     const text = result.response.text();
     const parsed = JSON.parse(text);
 
     // Validate with Zod
     const validated = generatedItinerarySchema.parse(parsed);
+    setCachedItinerary(cacheKey, validated);
     return validated;
   } catch (error) {
+    if (signal?.aborted || error?.name === 'AbortError') {
+      const abortErr = new Error('Itinerary generation stopped by user');
+      abortErr.name = 'AbortError';
+      throw abortErr;
+    }
     if (error instanceof z.ZodError) {
       console.error('[AI Validation Error]', error.issues);
       throw new Error(`AI generated response did not pass schema validation: ${error.issues.map(e => e.message).join(', ')}`);
@@ -168,7 +185,7 @@ Return a single valid JSON object strictly complying with this structure:
 }
 
 /**
- * AI travel assistant chat
+ * AI travel assistant chat (windowed history + capped output tokens)
  */
 async function aiTravelChat(messages, context = {}) {
   const apiKey = config.geminiApiKey || process.env.GEMINI_API_KEY;
@@ -178,24 +195,23 @@ async function aiTravelChat(messages, context = {}) {
   }
 
   const genAI = new GoogleGenerativeAI(apiKey);
-  const activeModelName = config.geminiModel || 'gemini-3.5-flash';
-  const model = genAI.getGenerativeModel({ model: activeModelName });
+  const activeModelName = config.geminiModel || 'gemini-3.6-flash';
+  const model = genAI.getGenerativeModel({
+    model: activeModelName,
+    generationConfig: {
+      maxOutputTokens: 600,
+      temperature: 0.5,
+    },
+  });
 
-  const systemInstruction = `
-You are TravelMate AI, an expert travel concierge and route planner.
-Context:
-Current Trip: ${context.tripTitle || 'None specified'}
-Destinations: ${context.destinations ? JSON.stringify(context.destinations) : 'General'}
-User Currency: ${context.currency || 'USD'}
+  const systemInstruction = `TravelMate AI concierge. Trip:${context.tripTitle || 'General'}|Destinations:${context.destinations ? JSON.stringify(context.destinations) : 'Any'}|Currency:${context.currency || 'USD'}. Reply concisely with markdown bullets; never claim live bookings.`;
 
-Provide helpful, concise, well-structured travel advice. Use markdown bullets and formatting. Never fabricate live booking prices or claim guaranteed reservations.
-`;
+  const recentMessages = Array.isArray(messages) ? messages.slice(-8) : [];
+  const conversationText = recentMessages
+    .map(m => `${m.role === 'user' ? 'U' : 'A'}: ${m.content}`)
+    .join('\n');
 
-  const conversationText = messages
-    .map(m => `${m.role === 'user' ? 'Traveler' : 'TravelMate'}: ${m.content}`)
-    .join('\n\n');
-
-  const fullPrompt = `${systemInstruction}\n\nConversation:\n${conversationText}\n\nTravelMate:`;
+  const fullPrompt = `${systemInstruction}\n${conversationText}\nA:`;
 
   const result = await model.generateContent(fullPrompt);
   return result.response.text();
@@ -205,7 +221,21 @@ Provide helpful, concise, well-structured travel advice. Use markdown bullets an
  * Real-time Indian State destination & attraction generator powered by Gemini AI
  */
 async function generateStateDestinations(stateName) {
-  const { getCuratedStateDestinations } = require('./indiaTravelData');
+  const {
+    CURATED_STATE_DESTINATIONS,
+    getCuratedStateDestinations,
+    resolveDestinationImage,
+  } = require('./indiaTravelData');
+
+  // Serve from curated catalog directly when covered to avoid unnecessary Gemini token calls
+  const normalizedState = String(stateName || '').toLowerCase().trim();
+  const hasCuratedMatch = Object.keys(CURATED_STATE_DESTINATIONS || {}).some(
+    (key) => key.toLowerCase() === normalizedState || normalizedState.includes(key.toLowerCase())
+  );
+  if (hasCuratedMatch) {
+    return getCuratedStateDestinations(stateName);
+  }
+
   const apiKey = config.geminiApiKey || process.env.GEMINI_API_KEY;
 
   if (!apiKey) {
@@ -215,52 +245,20 @@ async function generateStateDestinations(stateName) {
 
   try {
     const genAI = new GoogleGenerativeAI(apiKey);
-    const activeModelName = config.geminiModel || 'gemini-3.5-flash';
+    const activeModelName = config.geminiModel || 'gemini-3.6-flash';
     const model = genAI.getGenerativeModel({
       model: activeModelName,
       generationConfig: {
         responseMimeType: 'application/json',
         temperature: 0.3,
+        maxOutputTokens: 1200,
       },
     });
 
-    const prompt = `
-You are an expert Indian tourism guide and geographer.
-Generate rich, real-time tourist destination data for the Indian State or Union Territory: "${stateName}".
-Provide 3 to 4 top tourist destinations/cities in ${stateName}. For each destination, provide 2 to 3 real attractions, GPS coordinates, estimated daily budget in Indian Rupees (INR), and relevant category.
-
-Return ONLY a valid JSON array of destinations strictly following this format:
-[
-  {
-    "name": "Destination/City name in ${stateName}",
-    "city": "${stateName}",
-    "country": "India",
-    "description": "Engaging, authentic travel description...",
-    "imageUrl": "https://images.unsplash.com/photo-1599661046289-e31897846e41?w=800",
-    "latitude": 26.9124,
-    "longitude": 75.7873,
-    "estimatedBudgetPerDay": 2800,
-    "currency": "INR",
-    "category": "heritage | hill_station | beach | spiritual | wildlife | adventure | cultural | nature",
-    "tags": ["tag1", "tag2", "${stateName.toLowerCase()}"],
-    "isPopular": true,
-    "attractions": [
-      {
-        "name": "Attraction name",
-        "description": "What makes this attraction famous...",
-        "category": "landmark | nature | museum | spiritual",
-        "estimatedCost": 200,
-        "currency": "INR",
-        "estimatedDurationHours": 2.5,
-        "latitude": 26.9855,
-        "longitude": 75.8513,
-        "rating": 4.8,
-        "openingHours": "09:00 - 18:00"
-      }
-    ]
-  }
-]
-`;
+    const prompt = [
+      `Return a JSON array of 3 top tourist cities/destinations in "${stateName}", India, each with 2 real attractions and GPS coords. Keep descriptions to 1 concise sentence.`,
+      `Schema:[{"name":str,"city":"${stateName}","country":"India","description":str,"latitude":num,"longitude":num,"estimatedBudgetPerDay":num,"currency":"INR","category":"heritage|hill_station|beach|spiritual|wildlife|adventure|cultural|nature","tags":[str],"isPopular":true,"attractions":[{"name":str,"description":str,"category":"landmark|nature|museum|spiritual","estimatedCost":num,"currency":"INR","estimatedDurationHours":num,"latitude":num,"longitude":num,"rating":num,"openingHours":"HH:MM - HH:MM"}]}]`,
+    ].join('\n');
 
     const result = await model.generateContent(prompt);
     const text = result.response.text();

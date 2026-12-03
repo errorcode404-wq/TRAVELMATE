@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const { OAuth2Client } = require('google-auth-library');
 const { prisma } = require('../config/database');
@@ -97,16 +98,7 @@ const login = async (req, res, next) => {
     const token = generateAccessToken({ userId: user.id });
     res.cookie('token', token, cookieOptions);
 
-    const safeUser = {
-      id: user.id,
-      name: user.name,
-      email: user.email,
-      preferredCurrency: user.preferredCurrency,
-      travelPreferences: user.travelPreferences,
-      notificationPrefs: user.notificationPrefs,
-      avatarUrl: user.avatarUrl,
-      createdAt: user.createdAt,
-    };
+    const safeUser = buildSafeUser(user);
 
     return successResponse(res, { user: safeUser, token }, 'Login successful');
   } catch (err) {
